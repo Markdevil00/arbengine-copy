@@ -108,13 +108,15 @@ function cachePrices(chain, block, edges, prices) {
 async function sweep(rpcUrl, plans, ctxFor) {
   const jobs = [];
   plans.forEach((p, pi) => p.sizes.forEach((sizeUsd, si) => jobs.push({
-    pi, si, route: p.route, amountIn: usdToBaseUnits(sizeUsd, { priceUnits: p.priceUnits }, p.start.decimals),
+    pi, si, route: p.route, origin: p.origins?.[si],
+    amountIn: usdToBaseUnits(sizeUsd, { priceUnits: p.priceUnits }, p.start.decimals),
   })));
   const raws = await simulateBatch(rpcUrl, jobs);
   const results = plans.map(() => []);
   raws.forEach((raw, j) => {
     const r = priceResult(raw, ctxFor(plans[jobs[j].pi]));
-    if (r) results[jobs[j].pi].push({ ...r, si: jobs[j].si });
+    // origin rides along so a warm-added size can be told apart from a cold grid point.
+    if (r) results[jobs[j].pi].push({ ...r, si: jobs[j].si, origin: jobs[j].origin });
   });
   return results;
 }
@@ -273,8 +275,12 @@ export async function scanChain(chain, config, log, options = {}) {
       const grid = sizeGrid(capUsd);
       const sizes = warm ? [...new Set([...grid, ...warm])].sort((a, b) => a - b) : grid;
       if (!sizes.length) continue;
+      // A size the grid already quotes stays a grid point even when the warm window repeats
+      // it, so a grid-beating warm size is only ever one the cold sweep could not have hit.
+      const gridSet = new Set(grid);
       plans.push({
         route, start, price, priceUnits, circ, sizes, hintKey, warm: !!warm, plane: state, reversion,
+        origins: sizes.map(sz => (gridSet.has(sz) ? 'grid' : 'warm')),
         hintOptimalUsd: hint?.optimalSizeUsd || 0, extraSizes: sizes.length - grid.length,
       });
     }
@@ -291,20 +297,30 @@ export async function scanChain(chain, config, log, options = {}) {
     if (plans.length) {
       const pass1 = await sweep(rpcUrl, plans, ctxFor);
       const refine = plans.map((p, i) => {
-        if (!pass1[i].length) return { ...p, sizes: [] };
+        if (!pass1[i].length) return { ...p, sizes: [], origins: [] };
         const si = bestOf(pass1[i]).si;
         const lo = p.sizes[si - 1] ?? p.sizes[si] / 2;
         const hi = p.sizes[si + 1] ?? p.sizes[si];
-        return { ...p, sizes: hi > lo ? between(lo, hi, 4) : [] };
+        return { ...p, sizes: hi > lo ? between(lo, hi, 4) : [], origins: [] };
       });
       const pass2 = await sweep(rpcUrl, refine, ctxFor);
       plans.forEach((p, i) => {
         const all = [...pass1[i], ...pass2[i]];
         if (!all.length) return;
         const b = bestOf(all);
+        // The cold sweep's own best, so a warm-added size is only credited with what the
+        // plain grid could not have reached by itself.
+        const cold = pass1[i].filter(r => r.origin === 'grid');
+        const gb = cold.length ? bestOf(cold) : null;
+        const gridSizes = p.sizes.filter((_, si) => p.origins[si] === 'grid');
+        const nearest = gridSizes.length
+          ? gridSizes.reduce((best, sz) => (Math.abs(sz - b.sizeUsd) < Math.abs(best - b.sizeUsd) ? sz : best), gridSizes[0])
+          : b.sizeUsd;
         influence.push({
           warm: p.warm, extraSizes: p.extraSizes, hintOptimalUsd: p.hintOptimalUsd,
-          bestSizeUsd: b.sizeUsd, bestNetUsd: b.netUsd,
+          bestSizeUsd: b.sizeUsd, bestNetUsd: b.netUsd, bestOrigin: b.origin,
+          gridBestNetUsd: gb ? gb.netUsd : 0, gridBestSizeUsd: gb ? gb.sizeUsd : 0,
+          peakOffsetPct: nearest > 0 ? Math.abs(b.sizeUsd - nearest) / nearest * 100 : 0,
         });
         const k = loopKey(p.route);
         if (usePlane) attachNet(chain, k, b.netUsdUnits, b.sizeUsd);
@@ -352,7 +368,7 @@ export async function scanChain(chain, config, log, options = {}) {
     const elapsed = Date.now() - t0;
     const trimNote = budget.dropped.length ? `, budget skipped ${budget.dropped.join('/')}` : '';
     const deadNote = deadSkipped > 0 ? `, ${deadSkipped} dead edges skipped` : '';
-    log('scan', `${chain}: block ${gasCtx.blockNumber}, ${Object.keys(quotes).length} live pools, ${aboveBreakEven.length} above break-even, ${candidates.length} armed/sized, ${warming.length} warming${top ? `, tightest ${top.spreadBps} bps` : ''} · plane ${plane.armed} armed / ${plane.warming} warming · ${edges.length} edges in ${elapsed}ms · opt rv ${optimization.reversion.reordered}/${optimization.reversion.routes} reordered, warm ${optimization.warmStart.confirmed}/${optimization.warmStart.warmPlans} confirmed${trimNote}${deadNote}`);
+    log('scan', `${chain}: block ${gasCtx.blockNumber}, ${Object.keys(quotes).length} live pools, ${aboveBreakEven.length} above break-even, ${candidates.length} armed/sized, ${warming.length} warming${top ? `, tightest ${top.spreadBps} bps` : ''} · plane ${plane.armed} armed / ${plane.warming} warming · ${edges.length} edges in ${elapsed}ms · opt rv ${optimization.reversion.reordered}/${optimization.reversion.routes} reordered, warm ${optimization.warmStart.confirmed}/${optimization.warmStart.warmPlans} confirmed, ${optimization.warmStart.won} won +$${optimization.warmStart.upliftUsd.toFixed(4)}, ${optimization.warmStart.rescued} rescued${trimNote}${deadNote}`);
     return {
       chain, connected: true, block: gasCtx.blockNumber, gasCtx, livePools: Object.keys(quotes).length,
       cycles: enumerated.length, candidates: allCandidates, nearMisses,

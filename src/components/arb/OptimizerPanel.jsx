@@ -14,7 +14,7 @@ export default function OptimizerPanel({ state }) {
         <Button variant="ghost" size="sm" onClick={resetOptimizer}><RotateCcw className="w-3 h-3" /></Button>
       </div>
       <div className="text-[11px] text-muted-foreground p-2 rounded-md bg-blue-500/5 border border-blue-500/20">
-        Three-layer learning: chain budget by realized profit, per-route optimal-size warm-start (sweeps 5 sizes instead of 19), and route promotion/demotion based on actual net profit — not just spread.
+        Learning, not a cage: the full size grid always runs, and each route's remembered optimum adds a warm window around it. The window earns its extra quotes in several ways, not only when the optimum is the optimum again: sizes that beat the grid, the only profitable size when every grid point reverts, peak resolution the grid cannot reach, and a winner that moves away from the remembered one.
       </div>
 
       {/* Summary stats */}

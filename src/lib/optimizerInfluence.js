@@ -38,17 +38,44 @@ export function reversionInfluence(items) {
   };
 }
 
-// plans: [{ warm, extraSizes, hintOptimalUsd, bestSizeUsd, bestNetUsd }]
+// plans: [{ warm, extraSizes, hintOptimalUsd, bestSizeUsd, bestNetUsd, bestOrigin,
+//           gridBestNetUsd, gridBestSizeUsd, peakOffsetPct }]
+//
+// Paying off only when the remembered optimum is the optimum again is one narrow way to earn
+// the extra quotes. The warm window earns them in several others, all measured from the same
+// sweep and none of them a re-confirmation:
+//   won           — a warm-added size beat every cold grid point, i.e. the grid's own
+//                   resolution gap was worth more than the sizes it would have quoted.
+//   upliftUsd     — the net those winning sizes added over the best cold grid point.
+//   rescued       — every cold grid point was non-positive and only a warm size was
+//                   profitable, so the plain sweep would have found nothing to size.
+//   moved         — the winner left the remembered optimum by more than half, which is the
+//                   hint staying a hint instead of becoming a cage.
+//   peakOffsetPct — how far the winning size sits from the nearest cold grid point: the
+//                   sizing resolution the grid alone does not have.
+const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+const measured = (v) => Number.isFinite(Number(v));
+
 export function warmStartInfluence(plans) {
   const rows = plans || [];
   const warm = rows.filter(p => p.warm);
-  const confirmed = warm.filter(p => p.bestSizeUsd > 0 && p.hintOptimalUsd > 0
-    && Math.abs(p.bestSizeUsd - p.hintOptimalUsd) <= p.hintOptimalUsd * 0.02);
+  const confirmed = warm.filter(p => num(p.bestSizeUsd) > 0 && num(p.hintOptimalUsd) > 0
+    && Math.abs(num(p.bestSizeUsd) - num(p.hintOptimalUsd)) <= num(p.hintOptimalUsd) * 0.02);
+  const won = warm.filter(p => p.bestOrigin === 'warm' && num(p.bestNetUsd) > num(p.gridBestNetUsd));
+  const rescued = warm.filter(p => measured(p.gridBestNetUsd) && num(p.bestNetUsd) > 0 && num(p.gridBestNetUsd) <= 0);
+  const moved = warm.filter(p => num(p.hintOptimalUsd) > 0 && num(p.bestSizeUsd) > 0
+    && Math.abs(num(p.bestSizeUsd) - num(p.hintOptimalUsd)) > num(p.hintOptimalUsd) * 0.5);
+  const offsets = warm.map(p => num(p.peakOffsetPct)).filter(v => v > 0);
   return {
     plans: rows.length,
     warmPlans: warm.length,
-    extraSizes: warm.reduce((s, p) => s + (p.extraSizes || 0), 0),
+    extraSizes: warm.reduce((s, p) => s + num(p.extraSizes), 0),
     confirmed: confirmed.length,
+    won: won.length,
+    upliftUsd: won.reduce((s, p) => s + (num(p.bestNetUsd) - num(p.gridBestNetUsd)), 0),
+    rescued: rescued.length,
+    moved: moved.length,
+    peakOffsetPct: offsets.length ? offsets.reduce((a, b) => a + b, 0) / offsets.length : 0,
   };
 }
 

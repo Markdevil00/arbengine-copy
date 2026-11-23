@@ -473,6 +473,26 @@ export function runSystemTests() {
     return '2 warm plans, 5 extra sizes, 1 remembered optimum still winning';
   }));
 
+  results.push(t('Warm start is credited for gains the plain grid would miss', () => {
+    const w = warmStartInfluence([
+      // a warm-added size beat every cold grid point
+      { warm: true, extraSizes: 6, hintOptimalUsd: 500, bestSizeUsd: 470, bestNetUsd: 2.0, bestOrigin: 'warm', gridBestNetUsd: 1.6, gridBestSizeUsd: 500, peakOffsetPct: 6 },
+      // every cold grid point reverted; a warm size was the only profitable one
+      { warm: true, extraSizes: 5, hintOptimalUsd: 40, bestSizeUsd: 38, bestNetUsd: 0.02, bestOrigin: 'warm', gridBestNetUsd: 0, gridBestSizeUsd: 0, peakOffsetPct: 3 },
+      // the remembered optimum was stale: the winner moved off it onto a grid point
+      { warm: true, extraSizes: 5, hintOptimalUsd: 900, bestSizeUsd: 90, bestNetUsd: 0.4, bestOrigin: 'grid', gridBestNetUsd: 0.4, gridBestSizeUsd: 90, peakOffsetPct: 0 },
+      // no hint at all: the plain grid, no warm cost
+      { warm: false, extraSizes: 0, hintOptimalUsd: 0, bestSizeUsd: 20, bestNetUsd: 0.1, bestOrigin: 'grid', gridBestNetUsd: 0.1, gridBestSizeUsd: 20, peakOffsetPct: 0 },
+    ]);
+    assert(w.won === 2, `won ${w.won}`);
+    assert(Math.abs(w.upliftUsd - 0.42) < 1e-9, `uplift ${w.upliftUsd}`);
+    assert(w.rescued === 1, `rescued ${w.rescued}`);
+    assert(w.moved === 1, `moved ${w.moved}`);
+    assert(w.confirmed === 0, `confirmed ${w.confirmed}`);
+    assert(Math.abs(w.peakOffsetPct - 4.5) < 1e-9, `peak offset ${w.peakOffsetPct}`);
+    return '2 grid-beating sizes worth $0.42, 1 rescue, 1 stale hint released, 4.5% peak offset';
+  }));
+
   results.push(t('Plane ranking is measured against net alone', () => {
     const p = planeInfluence([
       { netUsd: 5, planeStatus: 'armed', persistenceScore: 1 },

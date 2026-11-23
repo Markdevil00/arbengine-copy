@@ -27,10 +27,21 @@ export default function ScanSummary({ results }) {
                 <div><span className="text-muted-foreground">best</span> <span className="font-mono">${(r.candidates?.[0]?.netUsd || 0).toFixed(4)}</span></div>
               </div>
               {r.optimization && (
-                <div className="text-[10px] text-muted-foreground border-t pt-1 leading-snug">
-                  opt · reversion reordered {r.optimization.reversion.reordered}/{r.optimization.reversion.routes}
-                  {r.optimization.reversion.topChanged ? ' (top changed)' : ''} · warm {r.optimization.warmStart.confirmed}/{r.optimization.warmStart.warmPlans} confirmed
-                  {r.optimization.warmStart.extraSizes > 0 ? ` (+${r.optimization.warmStart.extraSizes} sizes)` : ''}
+                <div className="text-[10px] text-muted-foreground border-t pt-1 leading-snug space-y-0.5">
+                  <div>
+                    reversion reordered {r.optimization.reversion.reordered}/{r.optimization.reversion.routes}
+                    {r.optimization.reversion.topChanged ? ' · top changed' : ''}
+                  </div>
+                  {r.optimization.warmStart.warmPlans > 0 && (
+                    <div>
+                      warm {r.optimization.warmStart.confirmed}/{r.optimization.warmStart.warmPlans} confirmed
+                      {r.optimization.warmStart.won > 0 ? ` · ${r.optimization.warmStart.won} beat grid +$${r.optimization.warmStart.upliftUsd.toFixed(4)}` : ''}
+                      {r.optimization.warmStart.rescued > 0 ? ` · ${r.optimization.warmStart.rescued} rescued` : ''}
+                      {r.optimization.warmStart.moved > 0 ? ` · ${r.optimization.warmStart.moved} moved` : ''}
+                      {r.optimization.warmStart.peakOffsetPct > 0 ? ` · peak off ${r.optimization.warmStart.peakOffsetPct.toFixed(1)}%` : ''}
+                      {r.optimization.warmStart.extraSizes > 0 ? ` · +${r.optimization.warmStart.extraSizes} quotes` : ''}
+                    </div>
+                  )}
                 </div>
               )}
             </>
