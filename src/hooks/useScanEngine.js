@@ -124,6 +124,7 @@ export function useScanEngine({ config, signer, addLog, onTrade }) {
         expected_output: opp.steps[opp.steps.length - 1].amountOut,
         flash_loan_provider: opp.provider, flash_loan_amount: opp.steps[0].amountIn,
         trade_size_usd: Number(opp.sizeUsd || 0),
+        price_units: String(opp.startPriceUnits || 0), profit_token_decimals: opp.startToken.decimals,
         dexes_used: opp.dexPath, route_details: JSON.stringify(opp.steps), wallet_address: signerRef.current.address,
       });
       const res = await executeTrade({ candidate: opp, config: configRef.current, signer: signerRef.current, addLog });
@@ -131,7 +132,7 @@ export function useScanEngine({ config, signer, addLog, onTrade }) {
       const profitUnits = res.success ? baseToUsd(BigInt(res.settledProfit || 0), opp.startToken.decimals, priceUnits) : 0n;
       const netUnits = profitUnits;
       await base44.entities.ArbitrageTrade.update(trade.id, {
-        status: res.success ? 'success' : 'reverted', tx_hash: res.txHash, block_number: res.blockNumber,
+        status: res.success ? 'success' : (res.txHash ? 'executing' : 'reverted'), tx_hash: res.txHash, block_number: res.blockNumber,
         gas_used: res.gasUsed, actual_output: res.settledProfit,
         gas_cost_usd: 0, submission_mode: res.mode || 'cdp_paymaster',
         profit_usd: unitsToNumber(profitUnits), net_profit_usd: unitsToNumber(netUnits),

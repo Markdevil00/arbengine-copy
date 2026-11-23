@@ -77,6 +77,14 @@
       "type": "number",
       "description": "USD notional of the flash-loaned input at execution time, used by the sub-cent capture audit."
     },
+    "price_units": {
+      "type": "string",
+      "description": "USD per whole input token at execution, 1e-12 scale, so settled profit can be booked to USD without the browser open."
+    },
+    "profit_token_decimals": {
+      "type": "number",
+      "description": "Decimals of the settled profit token, needed to convert ArbExecuted units to USD."
+    },
     "dexes_used": {
       "type": "string"
     },

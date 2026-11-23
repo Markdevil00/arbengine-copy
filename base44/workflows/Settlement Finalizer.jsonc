@@ -1,0 +1,45 @@
+{
+  "trigger": {
+    "condition": null,
+    "config": {
+      "trigger_type": "scheduled",
+      "events": [],
+      "schedule_mode": "recurring",
+      "cron_expression": "*/5 * * * *",
+      "one_time_date": null,
+      "timezone": "America/Los_Angeles",
+      "interval_value": null,
+      "interval_unit": null,
+      "interval_anchor": null,
+      "ends_type": "never",
+      "ends_on_date": null,
+      "ends_after_count": null
+    }
+  },
+  "description": "Reads every submitted trade back from chain and books the real ArbExecuted profit, recovering fills the browser could not confirm.",
+  "name": "Settlement Finalizer",
+  "definition": {
+    "document": {
+      "dsl": "1.0.0",
+      "name": "settlement_finalizer",
+      "version": "1.0",
+      "namespace": "base44"
+    },
+    "do": [
+      {
+        "settle_trades": {
+          "call": "invoke_backend_function",
+          "with": {
+            "function_name": "settleTrades",
+            "args": {}
+          },
+          "then": "end",
+          "x-base44": {
+            "title": "Settle submitted trades",
+            "description": "On-chain receipt, real profit booked"
+          }
+        }
+      }
+    ]
+  }
+}
