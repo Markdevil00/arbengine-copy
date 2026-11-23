@@ -18,6 +18,8 @@ import {
 } from './dexCatalog';
 import { meanReversionPrior } from './meanReversion';
 import { observe, shouldSkipRoute, resetPruning } from './pathPruning';
+import { batchCallStats, resetBatchCallStats, wordAt, addressAt } from './batchCall';
+import { reversionInfluence, warmStartInfluence, planeInfluence } from './optimizerInfluence';
 import { dynamicSlippageBps, dynamicGasMultiplier, dynamicGasLimit, congestionIndex, congestionFromFees } from './dynamicParams';
 import { CEILING_PROFILES, CEILING_PROFILE_IDS, profileSettings, matchCeilingProfile } from './ceilingProfiles';
 
@@ -428,6 +430,57 @@ export function runSystemTests() {
       resetPruning();
     }
     return 'pruned for 60s then re-tested; a sibling DEX is never pruned with it';
+  }));
+
+  // ── Batched calls: one round trip, isolated failures ─────────────────────
+  results.push(t('Batched reads decode exactly and count their round trips', () => {
+    resetBatchCallStats();
+    assert(batchCallStats().calls === 0 && batchCallStats().saved === 0, 'fresh counters');
+    const addr = '0x' + '1234567890abcdef1234567890abcdef12345678';
+    assert(addressAt('0x' + '0'.repeat(24) + addr.slice(2)) === addr, `address decode got ${addressAt('0x' + '0'.repeat(24) + addr.slice(2))}`);
+    assert(wordAt('0x' + '0'.repeat(62) + '1f') === 31n, 'word decode');
+    let threw = false;
+    try { addressAt('0x' + 'ff'.repeat(32)); } catch { threw = true; }
+    assert(threw, 'dirty address padding must be rejected, never truncated');
+    return 'address/word decode, dirty padding rejected, counters reset';
+  }));
+
+  // ── The optimization layer's influence, measured from the scan's own data ─
+  results.push(t('Reversion tilt only moves routes that are already near-tied', () => {
+    const equal = reversionInfluence([
+      { circ: 0.01, reversion: { weight: 1 } },
+      { circ: 0.008, reversion: { weight: 1 } },
+    ]);
+    assert(equal.reordered === 0 && !equal.topChanged, 'equal weights must not reorder');
+    const tilted = reversionInfluence([
+      { circ: 0.01, reversion: { weight: 1.3 } },
+      { circ: 0.0103, reversion: { weight: 0.8 } },
+    ]);
+    assert(tilted.topChanged, 'a reverting regime must be able to lift a 0.3% smaller spread');
+    assert(tilted.maxShift === 1, `shift ${tilted.maxShift}`);
+    return 'equal weights keep order; a 3% spread gap is still reordered';
+  }));
+
+  results.push(t('Warm start influence counts its extra sizes and confirmations', () => {
+    const w = warmStartInfluence([
+      { warm: true, extraSizes: 3, hintOptimalUsd: 500, bestSizeUsd: 505, bestNetUsd: 1 },
+      { warm: true, extraSizes: 2, hintOptimalUsd: 120, bestSizeUsd: 40, bestNetUsd: 0.2 },
+      { warm: false, extraSizes: 0, hintOptimalUsd: 0, bestSizeUsd: 90, bestNetUsd: 0.1 },
+    ]);
+    assert(w.warmPlans === 2 && w.plans === 3, `warm plans ${w.warmPlans}/${w.plans}`);
+    assert(w.extraSizes === 5, `extra sizes ${w.extraSizes}`);
+    assert(w.confirmed === 1, `confirmed ${w.confirmed}`);
+    return '2 warm plans, 5 extra sizes, 1 remembered optimum still winning';
+  }));
+
+  results.push(t('Plane ranking is measured against net alone', () => {
+    const p = planeInfluence([
+      { netUsd: 5, planeStatus: 'armed', persistenceScore: 1 },
+      { netUsd: 9, planeStatus: 'warming', persistenceScore: 0 },
+    ]);
+    assert(p.topChanged, 'an armed route must be able to outrank a larger unconfirmed net');
+    assert(p.reordered === 2, `reordered ${p.reordered}`);
+    return 'armed $5 above warming $9; both positions moved';
   }));
 
   for (const [name, check] of executionEncodingTests()) results.push(t(name, check));

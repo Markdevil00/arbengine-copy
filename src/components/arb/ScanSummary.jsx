@@ -26,6 +26,13 @@ export default function ScanSummary({ results }) {
                 <div><span className="text-muted-foreground">cands</span> <span className="font-mono">{r.candidates?.length || 0}</span></div>
                 <div><span className="text-muted-foreground">best</span> <span className="font-mono">${(r.candidates?.[0]?.netUsd || 0).toFixed(4)}</span></div>
               </div>
+              {r.optimization && (
+                <div className="text-[10px] text-muted-foreground border-t pt-1 leading-snug">
+                  opt · reversion reordered {r.optimization.reversion.reordered}/{r.optimization.reversion.routes}
+                  {r.optimization.reversion.topChanged ? ' (top changed)' : ''} · warm {r.optimization.warmStart.confirmed}/{r.optimization.warmStart.warmPlans} confirmed
+                  {r.optimization.warmStart.extraSizes > 0 ? ` (+${r.optimization.warmStart.extraSizes} sizes)` : ''}
+                </div>
+              )}
             </>
           ) : (
             <div className="text-[11px] text-rose-500">{r.reason}</div>

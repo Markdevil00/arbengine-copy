@@ -5,6 +5,7 @@ import { strip, addrWord, selector } from './abi';
 import { keccak_256 } from 'js-sha3';
 import { CHAINS } from './chainConfig';
 import { rpc, getTxReceipt, getNonce, estimateGas } from './rpcProvider';
+import { batchCall, addressAt } from './batchCall';
 import { encodeExecuteCall, PROVIDER_NUM } from './executorAbi';
 import { submitSponsoredCall, getSmartAccountAddress } from './paymaster';
 import { cdpEndpoint, isWalletAddress, requirePolicyConfirmation } from '@/lib/cdpPolicy';
@@ -39,11 +40,18 @@ export async function executeTrade({ candidate, config, signer, addLog }) {
 
   const direct = mode === 'direct_eoa';
   const account = direct ? signer.address : await getSmartAccountAddress(rpcUrl, signer.address);
-  const op = await rpc(rpcUrl, 'eth_call', [{ to: executor, data: '0x' + OPERATOR }, 'latest']);
-  const owner = await rpc(rpcUrl, 'eth_call', [{ to: executor, data: '0x' + OWNER }, 'latest']);
+  // The three executor reads are independent, so they go out as one batched round trip on
+  // the latency-critical path instead of three sequential eth_calls.
+  const [opRes, ownerRes, recvRes] = await batchCall(rpcUrl, [
+    { target: executor, data: '0x' + OPERATOR },
+    { target: executor, data: '0x' + OWNER },
+    { target: executor, data: '0x' + RECEIVER },
+  ]);
+  if (!opRes?.ok || !ownerRes?.ok) throw new Error(`Executor ${executor} did not answer on ${candidate.chain}. Check its launch on this chain.`);
+  if (!recvRes?.ok) throw new Error(`Could not read the profit receiver of ${executor} on ${candidate.chain}.`);
   const accountAddr = account.toLowerCase();
-  const isOwner = '0x' + owner.slice(-40).toLowerCase() === accountAddr;
-  const isOperator = '0x' + op.slice(-40).toLowerCase() === accountAddr;
+  const isOwner = addressAt(ownerRes.data) === accountAddr;
+  const isOperator = addressAt(opRes.data) === accountAddr;
   if (!isOwner && !isOperator) {
     throw new Error(direct
       ? 'The executor does not authorize the signer EOA. Relaunch it from the Chain Launch panel so the EOA owns it.'
@@ -52,9 +60,9 @@ export async function executeTrade({ candidate, config, signer, addLog }) {
   if (!direct) requirePolicyConfirmation(config, candidate.chain, account, executor);
 
   const calls = [];
-  const receiver = await rpc(rpcUrl, 'eth_call', [{ to: executor, data: '0x' + RECEIVER }, 'latest']);
+  const receiver = addressAt(recvRes.data);
   const receiverTarget = config.profit_destination_wallet;
-  if (('0x' + receiver.slice(-40)).toLowerCase() !== receiverTarget.toLowerCase()) {
+  if (receiver !== receiverTarget.toLowerCase()) {
     if (!isOwner) throw new Error('Only the executor owner can change its profit receiver. Relaunch with the saved receiver.');
     calls.push({ target: executor, data: '0x' + SET_RECEIVER + addrWord(receiverTarget) });
   }

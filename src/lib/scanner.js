@@ -19,6 +19,7 @@ import { getMergedTokens } from './tokenProvisioning';
 import { observeRoute, attachNet, planeRank, planeSummary, optionsFor, getPlaneState } from './settlementPlane';
 import { dexesForChain, trimEdgesToBudget, adaptiveChainBudget, recordChainLatency, chainLatency } from './dexCatalog';
 import { meanReversionPrior } from './meanReversion';
+import { reversionInfluence, warmStartInfluence, planeInfluence } from './optimizerInfluence';
 import { baseToUsd, unitsToNumber, formatUsd } from './precise';
 
 // Price probes are the most expensive part of a cycle (two quote sweeps over every
@@ -269,9 +270,13 @@ export async function scanChain(chain, config, log, options = {}) {
       const warm = warmStartSizes(hint?.optimalSizeUsd, capUsd);
       // The remembered optimum is a hint, never a cage: the full grid always runs, so a
       // stale large optimum cannot hide a smaller size that now nets more.
-      const sizes = warm ? [...new Set([...sizeGrid(capUsd), ...warm])].sort((a, b) => a - b) : sizeGrid(capUsd);
+      const grid = sizeGrid(capUsd);
+      const sizes = warm ? [...new Set([...grid, ...warm])].sort((a, b) => a - b) : grid;
       if (!sizes.length) continue;
-      plans.push({ route, start, price, priceUnits, circ, sizes, hintKey, warm: !!warm, plane: state, reversion });
+      plans.push({
+        route, start, price, priceUnits, circ, sizes, hintKey, warm: !!warm, plane: state, reversion,
+        hintOptimalUsd: hint?.optimalSizeUsd || 0, extraSizes: sizes.length - grid.length,
+      });
     }
 
     const ctxFor = (p) => ({
@@ -280,6 +285,9 @@ export async function scanChain(chain, config, log, options = {}) {
       chain, spreadBps: toBps(p.circ), latencyMs: chainLatency(chain),
     });
     const candidates = [];
+    // Per-plan record of what the remembered optimum contributed, so the optimizer's
+    // influence is measured from this scan rather than assumed.
+    const influence = [];
     if (plans.length) {
       const pass1 = await sweep(rpcUrl, plans, ctxFor);
       const refine = plans.map((p, i) => {
@@ -294,6 +302,10 @@ export async function scanChain(chain, config, log, options = {}) {
         const all = [...pass1[i], ...pass2[i]];
         if (!all.length) return;
         const b = bestOf(all);
+        influence.push({
+          warm: p.warm, extraSizes: p.extraSizes, hintOptimalUsd: p.hintOptimalUsd,
+          bestSizeUsd: b.sizeUsd, bestNetUsd: b.netUsd,
+        });
         const k = loopKey(p.route);
         if (usePlane) attachNet(chain, k, b.netUsdUnits, b.sizeUsd);
         const status = classify(b.netUsdUnits);
@@ -322,6 +334,15 @@ export async function scanChain(chain, config, log, options = {}) {
       for (const c of candidates) observe(c);
     }
 
+    // What the optimization layer changed in this scan: the verification order the mean
+    // reversion tilt moved, the sizes the remembered optimum added, and the ranking the
+    // settlement plane imposed. Measured, so its influence is a number.
+    const optimization = {
+      reversion: reversionInfluence(scored),
+      warmStart: warmStartInfluence(influence),
+      plane: planeInfluence(candidates),
+    };
+
     const allCandidates = [...candidates, ...warming];
     const symPrices = {};
     for (const v of Object.values(prices)) symPrices[v.token.symbol] = v.usd;
@@ -331,7 +352,7 @@ export async function scanChain(chain, config, log, options = {}) {
     const elapsed = Date.now() - t0;
     const trimNote = budget.dropped.length ? `, budget skipped ${budget.dropped.join('/')}` : '';
     const deadNote = deadSkipped > 0 ? `, ${deadSkipped} dead edges skipped` : '';
-    log('scan', `${chain}: block ${gasCtx.blockNumber}, ${Object.keys(quotes).length} live pools, ${aboveBreakEven.length} above break-even, ${candidates.length} armed/sized, ${warming.length} warming${top ? `, tightest ${top.spreadBps} bps` : ''} · plane ${plane.armed} armed / ${plane.warming} warming · ${edges.length} edges in ${elapsed}ms${trimNote}${deadNote}`);
+    log('scan', `${chain}: block ${gasCtx.blockNumber}, ${Object.keys(quotes).length} live pools, ${aboveBreakEven.length} above break-even, ${candidates.length} armed/sized, ${warming.length} warming${top ? `, tightest ${top.spreadBps} bps` : ''} · plane ${plane.armed} armed / ${plane.warming} warming · ${edges.length} edges in ${elapsed}ms · opt rv ${optimization.reversion.reordered}/${optimization.reversion.routes} reordered, warm ${optimization.warmStart.confirmed}/${optimization.warmStart.warmPlans} confirmed${trimNote}${deadNote}`);
     return {
       chain, connected: true, block: gasCtx.blockNumber, gasCtx, livePools: Object.keys(quotes).length,
       cycles: enumerated.length, candidates: allCandidates, nearMisses,
@@ -341,6 +362,7 @@ export async function scanChain(chain, config, log, options = {}) {
       realizedProfitExact: formatUsd(realizedUnits, 12),
       prices: symPrices, nativeUsd, nativePriceUnits: nativePriceUnits.toString(),
       plane: { ...plane, options: optionsFor(config) },
+      optimization,
       durationMs: Date.now() - t0,
       edges: edges.filter(e => quotes[edgeKey(e)]), quotes,
     };
