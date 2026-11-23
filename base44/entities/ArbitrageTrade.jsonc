@@ -73,6 +73,10 @@
     "flash_loan_amount": {
       "type": "string"
     },
+    "trade_size_usd": {
+      "type": "number",
+      "description": "USD notional of the flash-loaned input at execution time, used by the sub-cent capture audit."
+    },
     "dexes_used": {
       "type": "string"
     },

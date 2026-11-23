@@ -163,7 +163,9 @@ export async function scanChain(chain, config, log, options = {}) {
       }
       const capUsd = borrowUsd * 0.95;
       const warm = warmStartSizes(hint?.optimalSizeUsd, capUsd);
-      const sizes = warm || sizeGrid(capUsd);
+      // The remembered optimum is a hint, never a cage: the full grid always runs, so a
+      // stale large optimum cannot hide a smaller size that now nets more.
+      const sizes = warm ? [...new Set([...sizeGrid(capUsd), ...warm])].sort((a, b) => a - b) : sizeGrid(capUsd);
       if (!sizes.length) continue;
       plans.push({ route, start, price, priceUnits, circ, sizes, hintKey, warm: !!warm, plane: state });
     }

@@ -8,6 +8,7 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { getExplorerTxUrl } from '@/lib/chainConfig';
 import moment from 'moment';
+import MicroProfitAudit from '@/components/arb/MicroProfitAudit';
 
 const STATUS_STYLES = {
   pending: 'bg-amber-100 text-amber-700 border-amber-200',
@@ -77,6 +78,8 @@ export default function TradeHistoryPage() {
           Refresh
         </Button>
       </div>
+
+      <MicroProfitAudit trades={trades} />
 
       <div className="flex flex-wrap items-center gap-2 p-3 rounded-lg border bg-card">
         <Input

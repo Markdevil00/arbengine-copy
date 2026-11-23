@@ -8,6 +8,8 @@ import { enumerateCycles, circulation } from './graph';
 import { estimateGasForRoute, txBytes } from './gas';
 import { hasSponsor, cdpUrlFor, cdpProjectId, CDP_ENTITY_ID_LIVE } from './freeTier';
 import executionEncodingTests from '@/lib/executionEncodingTests';
+import { auditMicroProfit } from './microProfit';
+import { nextSizeOptimum } from './optimizer';
 
 const t = (name, fn) => {
   try {
@@ -166,6 +168,44 @@ export function runSystemTests() {
     assert(g4 > g2, `4 hops (${g4}) must cost more gas than 2 (${g2})`);
     assert(txBytes(4) > txBytes(2), 'tx size must grow with hops');
     return `2 hops ${g2.toLocaleString()} → 4 hops ${g4.toLocaleString()}`;
+  }));
+
+  // ── Sub-cent capture audit ───────────────────────────────────────────────
+  results.push(t('Sub-cent audit flags exact micro-captures, not rounded zeros', () => {
+    const trades = [
+      { id: 'a', status: 'success', chain: 'base', route: 'A→B→A', trade_size_usd: 500, net_profit_usd_exact: '0.004000000000' },
+      { id: 'b', status: 'success', chain: 'base', route: 'C→D→C', trade_size_usd: 100, net_profit_usd_exact: '0.010000000000' },
+      { id: 'c', status: 'success', chain: 'arbitrum', route: 'E→F→E', trade_size_usd: 250, net_profit_usd_exact: '12.500000000000' },
+      { id: 'd', status: 'failed', chain: 'base', route: 'X', trade_size_usd: 400, net_profit_usd_exact: '0.000000000000' },
+    ];
+    const a = auditMicroProfit(trades);
+    assert(a.settled === 3, `settled ${a.settled}`);
+    assert(a.flagged === 1, `flagged ${a.flagged}`);
+    assert(a.rows[0].id === 'a' && a.rows[0].kind === 'sub_cent', 'only the sub-cent success is flagged');
+    assert(near(a.rows[0].captureBps, 0.08), `capture ${a.rows[0].captureBps} bps`);
+    assert(a.flaggedNotionalUsd === 500 && a.bigNotionalCount === 1, 'notional and multi-$100 count');
+    assert(near(a.sharePct, 100 / 3), `share ${a.sharePct}`);
+    return '$0.004 on $500 = 0.08 bps; $0.01 boundary and failures excluded';
+  }));
+
+  results.push(t('Zero and losing settlements are audited, never gated', () => {
+    const z = auditMicroProfit([
+      { id: 'z', status: 'success', net_profit_usd_exact: '0.000000000000', trade_size_usd: 200 },
+      { id: 'n', status: 'success', net_profit_usd_exact: '-0.010000000000', trade_size_usd: 200 },
+    ]);
+    assert(z.flagged === 2 && z.zeroCount === 1 && z.lossCount === 1, 'zero and loss both flagged');
+    assert(z.flaggedNotionalUsd === 400, 'both notional amounts counted');
+    return 'zero and loss rows identified; classify() still gates on positive net only';
+  }));
+
+  results.push(t('A stale large size optimum is released when the spread shrinks', () => {
+    let s = { bestNetUsd: 0, optimalSizeUsd: 0 };
+    s = { ...s, ...nextSizeOptimum(s, 0.004, 500) };
+    assert(s.optimalSizeUsd === 500, `expected 500, got ${s.optimalSizeUsd}`);
+    s = { ...s, ...nextSizeOptimum(s, 0.002, 20) };
+    s = { ...s, ...nextSizeOptimum(s, 0.002, 20) };
+    assert(s.optimalSizeUsd === 20, `optimum should follow the regime, got ${s.optimalSizeUsd}`);
+    return 'decayed record lets a smaller size take over after two observations';
   }));
 
   for (const [name, check] of executionEncodingTests()) results.push(t(name, check));

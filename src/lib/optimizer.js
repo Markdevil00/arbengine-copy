@@ -75,18 +75,32 @@ export function warmStartSizes(optimalSizeUsd, capUsd) {
   return [...new Set(sizes.filter(x => x > 0 && x <= capUsd))].sort((a, b) => a - b);
 }
 
+// The remembered optimum follows the current regime instead of freezing on a lifetime
+// record: the record decays every observation, so a smaller size takes over after a
+// couple of cycles once the spread shrinks. Pure, so the system tests can assert it.
+export function nextSizeOptimum(prev, netUsd, optimalSizeUsd) {
+  const prevBest = Number(prev?.bestNetUsd);
+  const decayedBest = (Number.isFinite(prevBest) ? prevBest : 0) * (1 - EWMA_ALPHA);
+  const changed = optimalSizeUsd > 0 && netUsd > 0 && netUsd >= decayedBest;
+  return {
+    bestNetUsd: Math.max(Number(netUsd) || 0, decayedBest),
+    optimalSizeUsd: changed ? optimalSizeUsd : (prev?.optimalSizeUsd || 0),
+    changed,
+  };
+}
+
 export function learnRoute(chain, routeKey, netUsd, optimalSizeUsd) {
   const k = `${chain}:${routeKey}`;
   const r = s.routes[k] || { optimalSizeUsd: 0, bestNetUsd: -Infinity, netProfitEwma: 0, observations: 0, lastSeen: 0 };
   r.observations++;
   r.lastSeen = Date.now();
   r.netProfitEwma = r.observations === 1 ? netUsd : r.netProfitEwma * (1 - EWMA_ALPHA) + netUsd * EWMA_ALPHA;
-  // Remember the size that produced the best exact net; the next cycle sweeps around it.
-  if (netUsd > (r.bestNetUsd ?? -Infinity) && optimalSizeUsd > 0) {
-    r.bestNetUsd = netUsd;
-    r.optimalSizeUsd = optimalSizeUsd;
+  const next = nextSizeOptimum(r, netUsd, optimalSizeUsd);
+  if (next.changed) {
     logAdjustment(`${chain} ${k.split(':').pop().slice(0, 34)}… size optimum $${Math.round(optimalSizeUsd).toLocaleString()} (net $${netUsd.toFixed(6)})`);
   }
+  r.bestNetUsd = next.bestNetUsd;
+  r.optimalSizeUsd = next.optimalSizeUsd;
   s.routes[k] = r;
   save(s);
 }

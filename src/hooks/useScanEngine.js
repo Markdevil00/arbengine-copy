@@ -123,6 +123,7 @@ export function useScanEngine({ config, signer, addLog, onTrade }) {
         input_token: opp.startToken.symbol, input_amount: opp.steps[0].amountIn,
         expected_output: opp.steps[opp.steps.length - 1].amountOut,
         flash_loan_provider: opp.provider, flash_loan_amount: opp.steps[0].amountIn,
+        trade_size_usd: Number(opp.sizeUsd || 0),
         dexes_used: opp.dexPath, route_details: JSON.stringify(opp.steps), wallet_address: signerRef.current.address,
       });
       const res = await executeTrade({ candidate: opp, config: configRef.current, signer: signerRef.current, addLog });

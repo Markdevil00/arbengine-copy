@@ -23,6 +23,8 @@ import PrerequisitesChecklist from '@/components/arb/PrerequisitesChecklist';
 import RevenueProjector from '@/components/arb/RevenueProjector';
 import NearMissPanel from '@/components/arb/NearMissPanel';
 import SettlementPlanePanel from '@/components/arb/SettlementPlanePanel';
+import MicroProfitAudit from '@/components/arb/MicroProfitAudit';
+import { auditMicroProfit } from '@/lib/microProfit';
 import OptimizerPanel from '@/components/arb/OptimizerPanel';
 import LiveProfitChart from '@/components/arb/LiveProfitChart';
 import RouterVisualization from '@/components/arb/RouterVisualization';
@@ -78,6 +80,7 @@ export default function Dashboard() {
   }
 
   const allCandidates = Object.values(engine.results).flatMap(r => r.candidates || []);
+  const microAudit = auditMicroProfit(trades);
 
   return (
     <div className="min-h-screen bg-background">
@@ -126,7 +129,7 @@ export default function Dashboard() {
           <TabsList className="grid w-full grid-cols-6">
             <TabsTrigger value="candidates" className="gap-1.5"><FlaskConical className="w-3.5 h-3.5" /><span className="hidden sm:inline">Candidates</span>{allCandidates.length > 0 && <span className="ml-1 px-1.5 py-0.5 text-[10px] bg-emerald-100 text-emerald-700 rounded-full">{allCandidates.length}</span>}</TabsTrigger>
             <TabsTrigger value="opps" className="gap-1.5"><TrendingUp className="w-3.5 h-3.5" /><span className="hidden sm:inline">Executable</span>{engine.opportunities.length > 0 && <span className="ml-1 px-1.5 py-0.5 text-[10px] bg-emerald-100 text-emerald-700 rounded-full">{engine.opportunities.length}</span>}</TabsTrigger>
-            <TabsTrigger value="history" className="gap-1.5"><History className="w-3.5 h-3.5" /><span className="hidden sm:inline">Trades</span></TabsTrigger>
+            <TabsTrigger value="history" className="gap-1.5"><History className="w-3.5 h-3.5" /><span className="hidden sm:inline">Trades</span>{microAudit.flagged > 0 && <span className="ml-1 px-1.5 py-0.5 text-[10px] bg-rose-500/15 text-rose-500 rounded-full">{microAudit.flagged}</span>}</TabsTrigger>
             <TabsTrigger value="logs" className="gap-1.5"><Inbox className="w-3.5 h-3.5" /><span className="hidden sm:inline">Opp Log</span></TabsTrigger>
             <TabsTrigger value="settings" className="gap-1.5"><Settings className="w-3.5 h-3.5" /><span className="hidden sm:inline">Settings</span></TabsTrigger>
             <TabsTrigger value="contract" className="gap-1.5"><FileCode className="w-3.5 h-3.5" /><span className="hidden sm:inline">Contract</span></TabsTrigger>
@@ -173,7 +176,10 @@ export default function Dashboard() {
             <OpportunityTable opportunities={engine.opportunities} onDryRun={engine.dryRun} onExecute={engine.execute} executing={engine.executing} />
           </TabsContent>
 
-          <TabsContent value="history"><TradeHistory trades={trades} /></TabsContent>
+          <TabsContent value="history" className="space-y-4">
+            <MicroProfitAudit trades={trades} />
+            <TradeHistory trades={trades} />
+          </TabsContent>
           <TabsContent value="logs"><OpportunityLogTable logs={oppLogs} /></TabsContent>
 
           <TabsContent value="settings">
