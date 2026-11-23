@@ -5,7 +5,8 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Save, RotateCcw } from 'lucide-react';
-import { CHAINS, DEFAULT_DEXES, FLASH_LOAN_PROVIDERS, DEFAULT_CONFIG } from '@/lib/chainConfig';
+import { CHAINS, FLASH_LOAN_PROVIDERS, DEFAULT_CONFIG } from '@/lib/chainConfig';
+import DexLoadPanel from './DexLoadPanel';
 import { EXECUTION_MODES, EXECUTION_MODE_LABELS, EXECUTION_MODE_HELP, chainMode } from '@/lib/chainExecution';
 import { CONFIG_LIMITS } from '@/lib/configLimits';
 import { CHAIN_COLORS } from '@/lib/chainStyles';
@@ -39,8 +40,6 @@ export default function EngineSettings({ config, onSave, isSaving }) {
 
   const toggleChain = (c) => set('chains_enabled', (local.chains_enabled || []).includes(c)
     ? local.chains_enabled.filter(x => x !== c) : [...(local.chains_enabled || []), c]);
-  const toggleDex = (d) => set('dexes_enabled', (local.dexes_enabled || []).includes(d)
-    ? local.dexes_enabled.filter(x => x !== d) : [...(local.dexes_enabled || []), d]);
 
   // Diff against the base config so only changed fields are sent — the patch-merge
   // save preserves other screens' fields (signer_keystore, cdp_paymaster_url, etc.).
@@ -68,6 +67,7 @@ export default function EngineSettings({ config, onSave, isSaving }) {
     max_trade_size_usd: DEFAULT_CONFIG.max_trade_size_usd,
     flash_loan_provider: DEFAULT_CONFIG.flash_loan_provider, auto_execute: DEFAULT_CONFIG.auto_execute,
     dry_run_mode: DEFAULT_CONFIG.dry_run_mode, dexes_enabled: DEFAULT_CONFIG.dexes_enabled,
+    dexes_by_chain: DEFAULT_CONFIG.dexes_by_chain, per_chain_call_budget: DEFAULT_CONFIG.per_chain_call_budget,
     profit_destination_wallet: prev.profit_destination_wallet,
   }));
 
@@ -151,17 +151,7 @@ export default function EngineSettings({ config, onSave, isSaving }) {
         </div>
       </section>
 
-      <section className="p-4 rounded-lg border bg-card space-y-3">
-        <h3 className="text-sm font-semibold">DEXes</h3>
-        <div className="flex flex-wrap gap-2">
-          {DEFAULT_DEXES.map(d => (
-            <button key={d} onClick={() => toggleDex(d)}
-              className={`px-2.5 py-1 rounded-md text-xs border whitespace-nowrap ${(local.dexes_enabled || []).includes(d) ? 'bg-primary text-primary-foreground border-primary' : 'bg-muted text-muted-foreground border-border'}`}>
-              {d}
-            </button>
-          ))}
-        </div>
-      </section>
+      <DexLoadPanel local={local} set={set} />
 
       <section className="p-4 rounded-lg border bg-card space-y-2">
         <h3 className="text-sm font-semibold">Profit destination</h3>

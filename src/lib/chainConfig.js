@@ -232,6 +232,8 @@ export const DEFAULT_CONFIG = {
   persistence_window_ms: 6000,
   persistence_retention_bps: 6000,
   dexes_enabled: DEFAULT_DEXES,
+  dexes_by_chain: {},
+  per_chain_call_budget: 1200,
   token_whitelist: [],
   token_blacklist: [],
   auto_execute: false,

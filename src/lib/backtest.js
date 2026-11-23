@@ -7,6 +7,7 @@ import { CHAINS } from './chainConfig';
 import { rpc } from './rpcProvider';
 import { simulateBatchAtBlock, priceResult, classify, isSponsored } from './simulate';
 import { buildEdges } from './graph';
+import { dexesForChain } from './dexCatalog';
 import { probePrices, usdToBaseUnits } from './pricing';
 import { getFlashTerms, maxBorrowable } from './flashLoan';
 import { estimateGasForRoute, gasCostUsd } from './gas';
@@ -16,7 +17,7 @@ import { selector, addrWord, strip, word } from './abi';
 export function buildRouteFromSelection(chain, hops, config) {
   const cc = CHAINS[chain];
   if (!cc) return null;
-  const allEdges = buildEdges(chain, config.dexes_enabled, config.token_whitelist, config.token_blacklist);
+  const allEdges = buildEdges(chain, dexesForChain(config, chain), config.token_whitelist, config.token_blacklist);
   const route = [];
   for (let i = 0; i < hops.length; i++) {
     const h = hops[i];
@@ -102,7 +103,7 @@ export async function runBacktest({ chain, route, tradeSizeUsd, hoursBack, sampl
   const flashTerms = await getFlashTerms(rpcUrl, chain, [startToken.address]);
 
   // Get current token price for USD conversion.
-  const allEdges = buildEdges(chain, config.dexes_enabled, config.token_whitelist, config.token_blacklist);
+  const allEdges = buildEdges(chain, dexesForChain(config, chain), config.token_whitelist, config.token_blacklist);
   const prices = await probePrices(rpcUrl, chain, allEdges);
   const startPrice = prices[startToken.address.toLowerCase()] || { usd: 0, priceUnits: 0n };
   const nativePrice = prices[cc.wrappedNative.toLowerCase()] || { usd: 0, priceUnits: 0n };

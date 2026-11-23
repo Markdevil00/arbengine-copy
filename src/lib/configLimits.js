@@ -88,6 +88,15 @@ export function sanitizeConfig(input) {
   c.rpc_provider = RPC_PROVIDERS.includes(c.rpc_provider) ? c.rpc_provider : 'public';
   c.rpc_provider_key = (c.rpc_provider_key || '').toString().trim();
   c.dexes_enabled = Array.isArray(c.dexes_enabled) ? c.dexes_enabled.filter(d => DEFAULT_DEXES.includes(d)) : [];
+  // Per-chain DEX selection, filtered to DEXes that exist on that chain.
+  c.dexes_by_chain = Object.fromEntries(
+    Object.entries(c.dexes_by_chain || {})
+      .filter(([ch]) => validChains.includes(ch))
+      .map(([ch, list]) => [ch, Array.isArray(list) ? list.filter(d => !!CHAINS[ch].dexes[d]) : []])
+  );
+  // Scan-cost ceiling per chain in multicall quotes; 0 disables the guard.
+  const chainBudget = Number(c.per_chain_call_budget ?? 1200);
+  c.per_chain_call_budget = Number.isFinite(chainBudget) && chainBudget > 0 ? Math.min(20000, Math.floor(chainBudget)) : 0;
   c.token_whitelist = Array.isArray(c.token_whitelist) ? c.token_whitelist : [];
   c.token_blacklist = Array.isArray(c.token_blacklist) ? c.token_blacklist : [];
   c.auto_execute = !!c.auto_execute;

@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { CHAINS } from '@/lib/chainConfig';
+import { dexesForChain } from '@/lib/dexCatalog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -22,8 +23,9 @@ export default function BacktestRouteBuilder({ config, onRun, running }) {
   const tokenSymbols = useMemo(() => Object.keys(cc?.tokens || {}), [chain]);
   const enabledDexes = useMemo(() => {
     if (!cc) return [];
+    const enabled = dexesForChain(config || {}, chain);
     return Object.entries(cc.dexes)
-      .filter(([id]) => (config?.dexes_enabled || []).includes(id))
+      .filter(([id]) => enabled.includes(id))
       .map(([id, d]) => ({ id, name: d.name, feeTiers: d.feeTiers, kind: d.kind }));
   }, [chain, config]);
 

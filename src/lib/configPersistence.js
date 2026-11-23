@@ -5,7 +5,7 @@ import { audit } from '@/lib/auditLog';
 
 const memory = new Map();
 const queues = new Map();
-export const CONFIG_MAPS = ['rpc_urls', 'ws_rpc_urls', 'executor_contracts', 'executor_launch_registry', 'cdp_paymaster_urls', 'custom_tokens', 'cdp_allowlist_confirmations', 'chain_execution_modes'];
+export const CONFIG_MAPS = ['rpc_urls', 'ws_rpc_urls', 'executor_contracts', 'executor_launch_registry', 'cdp_paymaster_urls', 'custom_tokens', 'cdp_allowlist_confirmations', 'chain_execution_modes', 'dexes_by_chain'];
 export const configStorageKey = (userId) => `arb:settings:v2:${appParams.appId}:${userId}`;
 export const mergeConfig = (base = {}, patch = {}) => {
   const merged = { ...base, ...patch };

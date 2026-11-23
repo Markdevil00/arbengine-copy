@@ -85,6 +85,17 @@
         "type": "string"
       }
     },
+    "dexes_by_chain": {
+      "type": "object",
+      "description": "Per-chain DEX selection; a chain with no entry falls back to dexes_enabled."
+    },
+    "per_chain_call_budget": {
+      "type": "number",
+      "default": 1200,
+      "minimum": 0,
+      "maximum": 20000,
+      "description": "Multicall quote calls one chain may spend per scan cycle. The lowest-ranked DEXes are skipped until it fits, and a measured overrun lowers it further. 0 disables the guard."
+    },
     "token_whitelist": {
       "type": "array",
       "items": {

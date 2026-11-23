@@ -11,6 +11,12 @@ import executionEncodingTests from '@/lib/executionEncodingTests';
 import { auditMicroProfit } from './microProfit';
 import { profitSpectrum } from './profitSpectrum';
 import { nextSizeOptimum } from './optimizer';
+import { CHAINS } from './chainConfig';
+import {
+  chainLoad, dexEdgeCount, pairsFor, phoneSafeDexes, dexesForChain, tokenCountFor,
+  trimEdgesToBudget, adaptiveChainBudget, recordChainLatency, PHONE_CHAIN_CALL_BUDGET,
+} from './dexCatalog';
+import { meanReversionPrior } from './meanReversion';
 
 const t = (name, fn) => {
   try {
@@ -230,6 +236,71 @@ export function runSystemTests() {
     assert(Math.abs(s.positiveUsd - 150.514) < 1e-9, `total ${s.positiveUsd}`);
     assert(s.largestUsd === 150, `largest ${s.largestUsd}`);
     return '4 positive fills across 4 bands; zero excluded, failed ignored.';
+  }));
+
+  // ── Scan cost: the DEX list is bounded by the phone's call budget ─────────
+  results.push(t('Phone-safe DEX set halves Base and fits the chain budget', () => {
+    const all = Object.keys(CHAINS.base.dexes);
+    const tokens = tokenCountFor({}, 'base');
+    const heavy = chainLoad('base', all, tokens);
+    const light = chainLoad('base', phoneSafeDexes('base'), tokens);
+    assert(heavy.edges === 1872, `all-DEX Base edges ${heavy.edges}`);
+    assert(light.edges === 936, `phone-safe Base edges ${light.edges}`);
+    assert(light.calls <= PHONE_CHAIN_CALL_BUDGET, `phone-safe calls ${light.calls}`);
+    return `${heavy.edges} → ${light.edges} edges (${heavy.calls} → ${light.calls} quotes/cycle)`;
+  }));
+
+  results.push(t('Budget guard drops only the lowest-ranked DEXes', () => {
+    const dexList = Object.keys(CHAINS.base.dexes);
+    const edges = [];
+    for (const d of dexList) {
+      for (let i = 0; i < dexEdgeCount('base', d, pairsFor(13)); i++) edges.push({ dexId: d });
+    }
+    const trimmed = trimEdgesToBudget('base', dexList, edges, PHONE_CHAIN_CALL_BUDGET);
+    assert(trimmed.calls <= PHONE_CHAIN_CALL_BUDGET, `kept ${trimmed.calls} edges`);
+    assert(trimmed.dexes.includes('uniswap_v3') && trimmed.dexes.includes('aerodrome'), 'the two deepest DEXes must survive');
+    assert(trimmed.dropped.length === 3, `dropped ${trimmed.dropped.length}`);
+    return `${trimmed.dexes.join('+')} = ${trimmed.calls} edges, dropped ${trimmed.dropped.join('/')}`;
+  }));
+
+  results.push(t('A measured latency overrun lowers the chain budget', () => {
+    const cfg = { chains_enabled: ['base'], scan_interval_ms: 8000, per_chain_call_budget: 1200 };
+    assert(adaptiveChainBudget(cfg, 'unmeasured-chain') === 1200, 'an unmeasured chain must keep the user ceiling');
+    recordChainLatency('latency-probe', 9000);
+    const slow = adaptiveChainBudget(cfg, 'latency-probe');
+    assert(slow < 1200, `slow sweep cap ${slow}`);
+    recordChainLatency('latency-fast', 500);
+    assert(adaptiveChainBudget(cfg, 'latency-fast') === 1200, 'a fast sweep must not raise past the ceiling');
+    return `9s sweep → ${slow} edges, 0.5s sweep → 1200`;
+  }));
+
+  results.push(t('Per-chain DEX selection overrides the flat list', () => {
+    const cfg = { dexes_enabled: ['velodrome', 'camelot'], dexes_by_chain: { base: ['aerodrome', 'uniswap_v3'] } };
+    const base = dexesForChain(cfg, 'base');
+    assert(base.length === 2 && base.includes('aerodrome'), `base ${base.join(',')}`);
+    const arbitrum = dexesForChain(cfg, 'arbitrum');
+    assert(arbitrum.length === 1 && arbitrum[0] === 'camelot', `arbitrum ${arbitrum.join(',')}`);
+    return 'base follows its own list, arbitrum falls back to the flat list';
+  }));
+
+  // ── Modified mean reversion orders the scan, never gates profit ───────────
+  results.push(t('Mean reversion ranks reverting spreads above trending ones', () => {
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+    const reverting = [];
+    let x = 80;
+    for (let i = 0; i < 20; i++) {
+      x = 80 + 0.45 * (x - 80) + (rnd() - 0.5) * 12;
+      reverting.push({ spreadBps: Math.max(1, x) });
+    }
+    const trending = Array.from({ length: 20 }, (_, i) => ({ spreadBps: 10 + i * 4 }));
+    const r = meanReversionPrior(reverting);
+    const tr = meanReversionPrior(trending);
+    assert(r.weight > tr.weight, `reverting ${r.weight.toFixed(3)} vs trending ${tr.weight.toFixed(3)}`);
+    assert(r.weight > 1 && tr.weight < 1, `weights ${r.weight.toFixed(3)}/${tr.weight.toFixed(3)}`);
+    assert(r.halfLifePolls != null && r.halfLifePolls < 4, `half-life ${r.halfLifePolls}`);
+    assert(meanReversionPrior([{ spreadBps: 5 }]).weight === 1, 'too few samples must stay neutral');
+    return `reverting ${r.weight.toFixed(2)} (half-life ${r.halfLifePolls.toFixed(1)} polls) vs trending ${tr.weight.toFixed(2)}`;
   }));
 
   for (const [name, check] of executionEncodingTests()) results.push(t(name, check));
