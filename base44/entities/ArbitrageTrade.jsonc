@@ -1,0 +1,115 @@
+{
+  "name": "ArbitrageTrade",
+  "type": "object",
+  "properties": {
+    "chain": {
+      "type": "string",
+      "enum": [
+        "base",
+        "arbitrum",
+        "polygon",
+        "optimism",
+        "ethereum",
+        "bsc",
+        "avalanche"
+      ]
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "executing",
+        "success",
+        "failed",
+        "reverted"
+      ],
+      "default": "pending"
+    },
+    "route": {
+      "type": "string"
+    },
+    "hops": {
+      "type": "number"
+    },
+    "input_token": {
+      "type": "string"
+    },
+    "input_amount": {
+      "type": "string"
+    },
+    "expected_output": {
+      "type": "string"
+    },
+    "actual_output": {
+      "type": "string"
+    },
+    "profit_usd": {
+      "type": "number"
+    },
+    "gas_cost_usd": {
+      "type": "number"
+    },
+    "net_profit_usd": {
+      "type": "number"
+    },
+    "tx_hash": {
+      "type": "string"
+    },
+    "block_number": {
+      "type": "number"
+    },
+    "flash_loan_provider": {
+      "type": "string"
+    },
+    "flash_loan_amount": {
+      "type": "string"
+    },
+    "dexes_used": {
+      "type": "string"
+    },
+    "execution_time_ms": {
+      "type": "number"
+    },
+    "gas_used": {
+      "type": "number"
+    },
+    "error_message": {
+      "type": "string"
+    },
+    "route_details": {
+      "type": "string"
+    },
+    "wallet_address": {
+      "type": "string"
+    },
+    "submission_mode": {
+      "type": "string",
+      "enum": [
+        "cdp_paymaster",
+        "raw_signer"
+      ],
+      "description": "How the trade was submitted."
+    }
+  },
+  "required": [
+    "chain",
+    "route",
+    "hops"
+  ],
+  "rls": {
+    "create": {
+      "created_by_id": "{{user.id}}"
+    },
+    "read": {
+      "user_condition": {
+        "role": "user"
+      }
+    },
+    "update": {
+      "created_by_id": "{{user.id}}"
+    },
+    "delete": {
+      "created_by_id": "{{user.id}}"
+    }
+  }
+}

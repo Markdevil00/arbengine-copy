@@ -1,0 +1,86 @@
+{
+  "name": "AuditLog",
+  "type": "object",
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": [
+        "config_save",
+        "signer_create",
+        "signer_unlock",
+        "signer_import",
+        "signer_lock",
+        "cdp_validate",
+        "cdp_account_compute",
+        "executor_deploy",
+        "scan_cycle",
+        "dry_run",
+        "trade_execute",
+        "trade_result",
+        "opportunity_logged",
+        "path_pruned",
+        "non_mev_opportunity",
+        "optimizer_adjust",
+        "cex_dex_edge"
+      ]
+    },
+    "actor": {
+      "type": "string"
+    },
+    "chain": {
+      "type": "string",
+      "enum": [
+        "base",
+        "arbitrum",
+        "polygon",
+        "optimism",
+        "ethereum",
+        "bsc",
+        "avalanche"
+      ]
+    },
+    "details": {
+      "type": "string"
+    },
+    "result": {
+      "type": "string",
+      "enum": [
+        "success",
+        "failure",
+        "info"
+      ],
+      "default": "info"
+    },
+    "message": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "action",
+    "message"
+  ],
+  "rls": {
+    "read": {
+      "$or": [
+        {
+          "created_by_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

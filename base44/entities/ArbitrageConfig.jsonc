@@ -1,0 +1,425 @@
+{
+  "name": "ArbitrageConfig",
+  "type": "object",
+  "properties": {
+    "config_name": {
+      "type": "string"
+    },
+    "chains_enabled": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "base",
+          "arbitrum",
+          "polygon",
+          "optimism",
+          "ethereum",
+          "bsc",
+          "avalanche"
+        ]
+      }
+    },
+    "min_profit_usd": {
+      "type": "number",
+      "default": 0.05,
+      "minimum": 0.001,
+      "maximum": 50
+    },
+    "max_hops": {
+      "type": "number",
+      "default": 4,
+      "minimum": 2,
+      "maximum": 4
+    },
+    "max_gas_cost_usd": {
+      "type": "number",
+      "default": 2,
+      "minimum": 0.01,
+      "maximum": 25
+    },
+    "slippage_tolerance_bps": {
+      "type": "number",
+      "default": 30,
+      "minimum": 1,
+      "maximum": 150
+    },
+    "flash_loan_provider": {
+      "type": "string",
+      "enum": [
+        "balancer",
+        "aave_v3"
+      ],
+      "default": "balancer"
+    },
+    "scan_interval_ms": {
+      "type": "number",
+      "default": 3000,
+      "minimum": 2000,
+      "maximum": 60000
+    },
+    "max_trade_size_usd": {
+      "type": "number",
+      "default": 250000,
+      "minimum": 10,
+      "maximum": 1000000
+    },
+    "gas_multiplier": {
+      "type": "number",
+      "default": 1.15,
+      "minimum": 1,
+      "maximum": 3
+    },
+    "sim_candidates_per_chain": {
+      "type": "number",
+      "default": 12,
+      "minimum": 1,
+      "maximum": 20
+    },
+    "dexes_enabled": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "token_whitelist": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "token_blacklist": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "auto_execute": {
+      "type": "boolean",
+      "default": false
+    },
+    "dry_run_mode": {
+      "type": "boolean",
+      "default": true
+    },
+    "profit_destination_wallet": {
+      "type": "string"
+    },
+    "rpc_provider": {
+      "type": "string",
+      "enum": [
+        "public",
+        "alchemy",
+        "infura",
+        "custom"
+      ],
+      "default": "public",
+      "description": "Provider the HTTPS/WSS endpoints were derived from."
+    },
+    "rpc_provider_key": {
+      "type": "string",
+      "description": "Browser-compatible Alchemy or Infura key."
+    },
+    "rpc_urls": {
+      "type": "object",
+      "properties": {
+        "base": {
+          "type": "string"
+        },
+        "arbitrum": {
+          "type": "string"
+        },
+        "polygon": {
+          "type": "string"
+        },
+        "optimism": {
+          "type": "string"
+        },
+        "ethereum": {
+          "type": "string"
+        },
+        "bsc": {
+          "type": "string"
+        },
+        "avalanche": {
+          "type": "string"
+        }
+      }
+    },
+    "ws_rpc_urls": {
+      "type": "object",
+      "properties": {
+        "base": {
+          "type": "string"
+        },
+        "arbitrum": {
+          "type": "string"
+        },
+        "polygon": {
+          "type": "string"
+        },
+        "optimism": {
+          "type": "string"
+        },
+        "ethereum": {
+          "type": "string"
+        },
+        "bsc": {
+          "type": "string"
+        },
+        "avalanche": {
+          "type": "string"
+        }
+      },
+      "description": "WSS endpoints per chain for pending-block subscription."
+    },
+    "executor_contracts": {
+      "type": "object",
+      "properties": {
+        "base": {
+          "type": "string"
+        },
+        "arbitrum": {
+          "type": "string"
+        },
+        "polygon": {
+          "type": "string"
+        },
+        "optimism": {
+          "type": "string"
+        },
+        "ethereum": {
+          "type": "string"
+        },
+        "bsc": {
+          "type": "string"
+        },
+        "avalanche": {
+          "type": "string"
+        }
+      },
+      "description": "Deployed ArbExecutor contract address per chain."
+    },
+    "executor_abi": {
+      "type": "string",
+      "description": "ABI JSON of the deployed ArbExecutor contract."
+    },
+    "chain_execution_modes": {
+      "type": "object",
+      "properties": {
+        "base": {
+          "type": "string",
+          "enum": [
+            "scan_only",
+            "cdp_paymaster",
+            "bridged",
+            "custom_paymaster"
+          ]
+        },
+        "arbitrum": {
+          "type": "string",
+          "enum": [
+            "scan_only",
+            "cdp_paymaster",
+            "bridged",
+            "custom_paymaster"
+          ]
+        },
+        "polygon": {
+          "type": "string",
+          "enum": [
+            "scan_only",
+            "cdp_paymaster",
+            "bridged",
+            "custom_paymaster"
+          ]
+        },
+        "optimism": {
+          "type": "string",
+          "enum": [
+            "scan_only",
+            "cdp_paymaster",
+            "bridged",
+            "custom_paymaster"
+          ]
+        },
+        "ethereum": {
+          "type": "string",
+          "enum": [
+            "scan_only",
+            "cdp_paymaster",
+            "bridged",
+            "custom_paymaster"
+          ]
+        },
+        "bsc": {
+          "type": "string",
+          "enum": [
+            "scan_only",
+            "cdp_paymaster",
+            "bridged",
+            "custom_paymaster"
+          ]
+        },
+        "avalanche": {
+          "type": "string",
+          "enum": [
+            "scan_only",
+            "cdp_paymaster",
+            "bridged",
+            "custom_paymaster"
+          ]
+        }
+      },
+      "description": "Per-chain execution mode. scan_only quotes but never submits; bridged consolidates remote profit on the Base smart account."
+    },
+    "cdp_project_id": {
+      "type": "string",
+      "description": "CDP project ID owning the sponsorship policy."
+    },
+    "cdp_client_api_key": {
+      "type": "string",
+      "description": "CDP publishable client key only; never a secret API key or wallet secret."
+    },
+    "cdp_paymaster_url": {
+      "type": "string",
+      "description": "Legacy Base CDP endpoint; prefer cdp_paymaster_urls.base."
+    },
+    "cdp_paymaster_urls": {
+      "type": "object",
+      "properties": {
+        "base": {
+          "type": "string"
+        },
+        "arbitrum": {
+          "type": "string"
+        },
+        "polygon": {
+          "type": "string"
+        },
+        "optimism": {
+          "type": "string"
+        },
+        "ethereum": {
+          "type": "string"
+        },
+        "bsc": {
+          "type": "string"
+        },
+        "avalanche": {
+          "type": "string"
+        }
+      },
+      "description": "Paymaster/bundler endpoint per chain. Base is sponsored by CDP; other chains use whatever policy or bundler you configure."
+    },
+    "cdp_policy_id": {
+      "type": "string",
+      "description": "Optional sponsorship policy ID sent as ERC-7677 context.policyId. Not the project ID."
+    },
+    "cdp_allowlist_confirmations": {
+      "type": "object",
+      "properties": {
+        "base": {
+          "type": "object"
+        },
+        "arbitrum": {
+          "type": "object"
+        },
+        "polygon": {
+          "type": "object"
+        },
+        "optimism": {
+          "type": "object"
+        },
+        "ethereum": {
+          "type": "object"
+        },
+        "bsc": {
+          "type": "object"
+        },
+        "avalanche": {
+          "type": "object"
+        }
+      },
+      "description": "Per-chain user acknowledgement: sender, endpoint, policy_id, targets, confirmed_at. The paymaster independently enforces its real allowlist."
+    },
+    "signer_keystore": {
+      "type": "string",
+      "description": "AES-GCM encrypted signer keystore JSON; no stored passphrase or plaintext private key."
+    },
+    "gas_sponsorship_mode": {
+      "type": "string",
+      "enum": [
+        "none",
+        "cdp_paymaster"
+      ],
+      "default": "cdp_paymaster"
+    },
+    "is_active": {
+      "type": "boolean",
+      "default": true
+    },
+    "strategy_preset": {
+      "type": "string",
+      "enum": [
+        "micro_fragment",
+        "long_tail",
+        "high_value",
+        "aggressive",
+        "conservative",
+        "custom"
+      ],
+      "default": "custom"
+    },
+    "custom_tokens": {
+      "type": "object",
+      "description": "Per-chain custom token definitions: address, symbol, decimals, name, verified, proxy."
+    }
+  },
+  "required": [
+    "config_name",
+    "chains_enabled",
+    "profit_destination_wallet"
+  ],
+  "rls": {
+    "create": {
+      "created_by_id": "{{user.id}}"
+    },
+    "read": {
+      "$or": [
+        {
+          "created_by_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "update": {
+      "$or": [
+        {
+          "created_by_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "delete": {
+      "$or": [
+        {
+          "created_by_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    }
+  }
+}

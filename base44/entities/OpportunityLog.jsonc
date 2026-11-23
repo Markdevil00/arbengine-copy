@@ -1,0 +1,118 @@
+{
+  "name": "OpportunityLog",
+  "type": "object",
+  "properties": {
+    "chain": {
+      "type": "string",
+      "enum": [
+        "base",
+        "arbitrum",
+        "polygon",
+        "optimism",
+        "ethereum",
+        "bsc",
+        "avalanche"
+      ]
+    },
+    "route": {
+      "type": "string"
+    },
+    "hops": {
+      "type": "number"
+    },
+    "estimated_profit_usd": {
+      "type": "number"
+    },
+    "gas_estimate_usd": {
+      "type": "number"
+    },
+    "net_estimated_profit_usd": {
+      "type": "number"
+    },
+    "viable": {
+      "type": "boolean"
+    },
+    "reason_not_viable": {
+      "type": "string"
+    },
+    "token_path": {
+      "type": "string"
+    },
+    "dex_path": {
+      "type": "string"
+    },
+    "input_amount": {
+      "type": "string"
+    },
+    "trade_size_usd": {
+      "type": "number"
+    },
+    "flash_loan_provider": {
+      "type": "string"
+    },
+    "block_number": {
+      "type": "number"
+    },
+    "executed": {
+      "type": "boolean",
+      "default": false
+    },
+    "trade_id": {
+      "type": "string"
+    },
+    "strategy": {
+      "type": "string",
+      "enum": [
+        "atomic",
+        "cex_dex",
+        "depeg_reversion"
+      ],
+      "default": "atomic",
+      "description": "Arbitrage strategy that produced this opportunity."
+    }
+  },
+  "required": [
+    "chain",
+    "route",
+    "hops",
+    "estimated_profit_usd"
+  ],
+  "rls": {
+    "read": {
+      "$or": [
+        {
+          "created_by_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "update": {
+      "$or": [
+        {
+          "created_by_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "delete": {
+      "$or": [
+        {
+          "created_by_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    }
+  }
+}
