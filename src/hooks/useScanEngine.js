@@ -10,6 +10,7 @@ import { logOpp } from '@/lib/oppLogger';
 import { executesOnChain, executionBlockers } from '@/lib/chainExecution';
 import { rankCandidates, recordSettlement, routeKey } from '@/lib/settlement';
 import { baseToUsd, unitsToNumber, formatUsd } from '@/lib/precise';
+import { recordRouteFailure, clearRouteCooldown, isOnChainFailure } from '@/lib/routeCooldown';
 
 export function useScanEngine({ config, signer, addLog, onTrade }) {
   const [running, setRunning] = useState(false);
@@ -128,6 +129,11 @@ export function useScanEngine({ config, signer, addLog, onTrade }) {
         dexes_used: opp.dexPath, route_details: JSON.stringify(opp.steps), wallet_address: signerRef.current.address,
       });
       const res = await executeTrade({ candidate: opp, config: configRef.current, signer: signerRef.current, addLog });
+      // A transaction that landed and failed cools the route down until a ping proves the
+      // path again. Only chain-side failures count: a submission that never landed returns no
+      // hash and leaves the route on call.
+      if (res.success) clearRouteCooldown(opp.chain, opp.route);
+      else if (res.txHash) recordRouteFailure(opp.chain, opp.route, 'reverted on chain');
       const priceUnits = BigInt(opp.startPriceUnits || 0);
       const profitUnits = res.success ? baseToUsd(BigInt(res.settledProfit || 0), opp.startToken.decimals, priceUnits) : 0n;
       const netUnits = profitUnits;
@@ -148,6 +154,8 @@ export function useScanEngine({ config, signer, addLog, onTrade }) {
       return { ...res, netUsd: unitsToNumber(netUnits), netUsdExact: formatUsd(netUnits, 12) };
     } catch (err) {
       addLog('error', `Execution failed: ${err.message}`);
+      // Only a chain-side revert cools the route; a client-side failure keeps it on call.
+      if (isOnChainFailure(err)) recordRouteFailure(opp.chain, opp.route, err.message);
       recordSettlement({ chain: opp.chain, routeKey: routeKey(opp), success: false });
       if (trade) await base44.entities.ArbitrageTrade.update(trade.id, { status: 'failed', error_message: err.message });
       return { success: false, error: err.message };

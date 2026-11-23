@@ -19,6 +19,10 @@ import {
 import { meanReversionPrior } from './meanReversion';
 import { observe, shouldSkipRoute, resetPruning } from './pathPruning';
 import { batchCallStats, resetBatchCallStats, wordAt, addressAt } from './batchCall';
+import {
+  recordRouteFailure, clearRouteCooldown, shouldSkipFailedRoute, notePing,
+  cooldownKey, cooldownEntry, resetCooldowns, isOnChainFailure,
+} from './routeCooldown';
 import { reversionInfluence, warmStartInfluence, planeInfluence } from './optimizerInfluence';
 import { dynamicSlippageBps, dynamicGasMultiplier, dynamicGasLimit, congestionIndex, congestionFromFees } from './dynamicParams';
 import { CEILING_PROFILES, CEILING_PROFILE_IDS, profileSettings, matchCeilingProfile } from './ceilingProfiles';
@@ -501,6 +505,49 @@ export function runSystemTests() {
     assert(p.topChanged, 'an armed route must be able to outrank a larger unconfirmed net');
     assert(p.reordered === 2, `reordered ${p.reordered}`);
     return 'armed $5 above warming $9; both positions moved';
+  }));
+
+  // ── Failed routes: cooldown, then a ping before they scan again ───────────
+  const FAILED_ROUTE = [
+    { tokenIn: { symbol: 'A' }, tokenOut: { symbol: 'B' }, dexId: 'x', fee: 0 },
+    { tokenIn: { symbol: 'B' }, tokenOut: { symbol: 'A' }, dexId: 'y', fee: 0 },
+  ];
+
+  results.push(t('A failed route leaves the scan until a ping proves the path again', () => {
+    resetCooldowns('test');
+    assert(isOnChainFailure({ revertedOnChain: true }), 'a chain-side revert may cool a route');
+    assert(!isOnChainFailure(new Error('UserOp inclusion timeout')), 'a client-side failure must keep the route on call');
+    recordRouteFailure('test', FAILED_ROUTE, 'reverted on chain');
+    assert(shouldSkipFailedRoute('test', FAILED_ROUTE), 'a failed route must leave the scanner');
+    const sibling = [{ ...FAILED_ROUTE[0], dexId: 'z' }, FAILED_ROUTE[1]];
+    assert(!shouldSkipFailedRoute('test', sibling), 'another DEX on the same tokens must stay live');
+    const realNow = Date.now;
+    Date.now = () => realNow() + 120000;
+    try {
+      assert(shouldSkipFailedRoute('test', FAILED_ROUTE), 'the cooldown timer alone must not re-admit it');
+      notePing(cooldownKey('test', FAILED_ROUTE), true);
+      assert(!shouldSkipFailedRoute('test', FAILED_ROUTE), 'a passing ping must release it');
+    } finally {
+      Date.now = realNow;
+      resetCooldowns('test');
+    }
+    return 'cooled, still out after the timer, released only by a passing ping';
+  }));
+
+  results.push(t('Repeat failures back off and a failed ping keeps the route out', () => {
+    resetCooldowns('test');
+    recordRouteFailure('test', FAILED_ROUTE, 'reverted');
+    const one = cooldownEntry('test', FAILED_ROUTE);
+    recordRouteFailure('test', FAILED_ROUTE, 'reverted');
+    const two = cooldownEntry('test', FAILED_ROUTE);
+    assert(two.failures === 2, `failures ${two.failures}`);
+    assert(two.until - one.until > 50000, `cooldown must double, ${one.until} → ${two.until}`);
+    notePing(cooldownKey('test', FAILED_ROUTE), false, 'ping reverted');
+    assert(shouldSkipFailedRoute('test', FAILED_ROUTE), 'a failed ping must keep it out');
+    clearRouteCooldown('test', FAILED_ROUTE);
+    assert(!shouldSkipFailedRoute('test', FAILED_ROUTE), 'a confirmed settlement must release it');
+    resetCooldowns('test');
+    return '60s → 120s, failed ping extends, settlement releases';
   }));
 
   for (const [name, check] of executionEncodingTests()) results.push(t(name, check));

@@ -14,6 +14,7 @@ import { getFlashTerms, maxBorrowable } from './flashLoan';
 import { simulateBatch, priceResult, classify } from './simulate';
 import { CHAINS } from './chainConfig';
 import { shouldSkipRoute, observe } from './pathPruning';
+import { probeDueRoutes, shouldSkipFailedRoute, cooldownStats } from './routeCooldown';
 import { getRouteHints, routeHintKey, warmStartSizes, learnRoute } from './optimizer';
 import { getMergedTokens } from './tokenProvisioning';
 import { observeRoute, attachNet, planeRank, planeSummary, optionsFor, getPlaneState } from './settlementPlane';
@@ -191,6 +192,9 @@ export async function scanChain(chain, config, log, options = {}) {
     if (!fresh) cachePrices(chain, gasCtx.blockNumber, allEdges.length, prices);
 
     const priceOf = (t) => prices[t.address.toLowerCase()];
+    // Routes that failed on chain are only re-admitted by a gas-free ping that quotes the
+    // whole loop again. The cooldown timer alone never puts one back in the scan.
+    const ping = await probeDueRoutes({ chain, rpcUrl, priceOf });
     const nativePrice = priceOf(cc.wrappedNative) || { usd: 0, priceUnits: 0n };
     const nativeUsd = nativePrice.usd || 0;
     const nativePriceUnits = nativePrice.priceUnits || 0n;
@@ -209,7 +213,7 @@ export async function scanChain(chain, config, log, options = {}) {
     const best = bestEdges(edges, quotes);
     const hints = getRouteHints(chain);
     const enumerated = enumerateCycles(best, rotateStarts(startTokens).map(t => t.address), config.max_hops, 4000)
-      .filter(r => !samePoolRoundTrip(r) && !shouldSkipRoute(r, chain))
+      .filter(r => !samePoolRoundTrip(r) && !shouldSkipRoute(r, chain) && !shouldSkipFailedRoute(chain, r))
       .map(route => {
         for (const e of route) e.__quote = quotes[edgeKey(e)];
         const hint = hints[routeHintKey(chain, route)];
@@ -368,7 +372,10 @@ export async function scanChain(chain, config, log, options = {}) {
     const elapsed = Date.now() - t0;
     const trimNote = budget.dropped.length ? `, budget skipped ${budget.dropped.join('/')}` : '';
     const deadNote = deadSkipped > 0 ? `, ${deadSkipped} dead edges skipped` : '';
-    log('scan', `${chain}: block ${gasCtx.blockNumber}, ${Object.keys(quotes).length} live pools, ${aboveBreakEven.length} above break-even, ${candidates.length} armed/sized, ${warming.length} warming${top ? `, tightest ${top.spreadBps} bps` : ''} · plane ${plane.armed} armed / ${plane.warming} warming · ${edges.length} edges in ${elapsed}ms · opt rv ${optimization.reversion.reordered}/${optimization.reversion.routes} reordered, warm ${optimization.warmStart.confirmed}/${optimization.warmStart.warmPlans} confirmed, ${optimization.warmStart.won} won +$${optimization.warmStart.upliftUsd.toFixed(4)}, ${optimization.warmStart.rescued} rescued${trimNote}${deadNote}`);
+    const coolNote = ping.due > 0
+      ? `, ${ping.still} failed routes still broken, ${ping.released} released by ping${ping.unresolved ? `, ${ping.unresolved} ping unanswered` : ''}`
+      : '';
+    log('scan', `${chain}: block ${gasCtx.blockNumber}, ${Object.keys(quotes).length} live pools, ${aboveBreakEven.length} above break-even, ${candidates.length} armed/sized, ${warming.length} warming${top ? `, tightest ${top.spreadBps} bps` : ''} · plane ${plane.armed} armed / ${plane.warming} warming · ${edges.length} edges in ${elapsed}ms · opt rv ${optimization.reversion.reordered}/${optimization.reversion.routes} reordered, warm ${optimization.warmStart.confirmed}/${optimization.warmStart.warmPlans} confirmed, ${optimization.warmStart.won} won +$${optimization.warmStart.upliftUsd.toFixed(4)}, ${optimization.warmStart.rescued} rescued${coolNote}${trimNote}${deadNote}`);
     return {
       chain, connected: true, block: gasCtx.blockNumber, gasCtx, livePools: Object.keys(quotes).length,
       cycles: enumerated.length, candidates: allCandidates, nearMisses,
@@ -379,6 +386,7 @@ export async function scanChain(chain, config, log, options = {}) {
       prices: symPrices, nativeUsd, nativePriceUnits: nativePriceUnits.toString(),
       plane: { ...plane, options: optionsFor(config) },
       optimization,
+      cooldown: { ...cooldownStats(), pinged: ping.due, released: ping.released, unresolved: ping.unresolved },
       durationMs: Date.now() - t0,
       edges: edges.filter(e => quotes[edgeKey(e)]), quotes,
     };

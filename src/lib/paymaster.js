@@ -263,7 +263,14 @@ async function sendSponsoredCall(args) {
     await new Promise(r => setTimeout(r, 2000));
     const r = await rpc(endpoint, 'eth_getUserOperationReceipt', [opHash]).catch(() => null);
     if (r) {
-      if (!r.success) throw new Error(`UserOp reverted (tx ${r.receipt?.transactionHash})`);
+      if (!r.success) {
+        // Included and reverted: the path failed on chain, so the caller may cool it down.
+        // A rejected submission or an inclusion timeout stays untagged, because that is the
+        // client or transport failing, not the route.
+        const err = new Error(`UserOp reverted (tx ${r.receipt?.transactionHash})`);
+        err.revertedOnChain = true;
+        throw err;
+      }
       return r.receipt.transactionHash;
     }
   }

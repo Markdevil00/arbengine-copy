@@ -101,7 +101,13 @@ export async function executeTrade({ candidate, config, signer, addLog }) {
         data: call.data,
       }, cc.id);
       txHash = sent.hash;
-      if (!sent.receipt || sent.receipt.status !== '0x1') throw new Error(`Transaction failed on ${candidate.chain}: ${sent.hash}`);
+      if (!sent.receipt || sent.receipt.status !== '0x1') {
+        // Tagged so the caller can cool this route down: the path reverted on chain, which is
+        // a broken path, not a configuration problem.
+        const err = new Error(`Transaction failed on ${candidate.chain}: ${sent.hash}`);
+        err.revertedOnChain = true;
+        throw err;
+      }
     }
   } else {
     txHash = await submitSponsoredCall({
