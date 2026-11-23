@@ -118,9 +118,12 @@ export function learn(chain, connected, bestSpreadBps, realizedProfitUsd = 0) {
   save(s);
 }
 
+// The configured interval is the cadence, not a ceiling: capping it at 8s meant a user who
+// asked for 30s was scanned every 8s, and the edge budget was still sized for 30s, so
+// cycles overran. A hot cycle still polls at the 2s floor.
 export function dynamicDelay(baseInterval, wasHot) {
-  const minDelay = wasHot ? 2000 : Math.min(baseInterval, 8000);
-  return Math.max(2000, minDelay);
+  const base = Math.max(2000, Number(baseInterval) || 8000);
+  return wasHot ? Math.min(base, 2000) : base;
 }
 
 export function getOptimizerState() {

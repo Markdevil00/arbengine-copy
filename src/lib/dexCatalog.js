@@ -50,7 +50,12 @@ export function adaptiveChainBudget(config = {}, chain) {
   const interval = Math.max(2000, Number(config.scan_interval_ms) || 8000);
   const target = interval * 0.6;
   const base = userCap > 0 ? userCap : DESKTOP_CYCLE_CALL_BUDGET;
-  const scaled = Math.max(200, Math.floor(base * (target / measured)));
+  // Damped: one bad cycle may halve the budget, never collapse it, and a chain that comes
+  // back fast recovers the full ceiling on the next scan. The undamped ratio could drive a
+  // productive chain to the 200-edge floor and leave it there, which is what made coverage
+  // shrink the moment the engine started finding work.
+  const ratio = Math.min(1, Math.max(0.5, target / measured));
+  const scaled = Math.max(200, Math.floor(base * ratio));
   return userCap > 0 ? Math.min(userCap, scaled) : scaled;
 }
 

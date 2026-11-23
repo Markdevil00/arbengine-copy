@@ -32,6 +32,10 @@ const MAX_PRICE_CHAINS = 12;
 
 const PROBE_USD = 10;
 const NEAR_MISS_PER_CHAIN = 5;
+// Loops verified by chaining the probe through every hop, and how far below zero the
+// cheap per-hop estimate may sit before it is not worth verifying (≈30 bps of slack).
+const VERIFY_LIMIT = 96;
+const VERIFY_TOLERANCE = -0.003;
 // The size sweep is the second cost after quoting, so only the best-scoring loops are
 // swept; the rest keep being observed on the plane and can arm on a later cycle.
 const MAX_PLANS_PER_CHAIN = 12;
@@ -73,7 +77,9 @@ const loopKey = (route) => route.map(edgeKey).sort().join('|');
 const between = (lo, hi, n) => Array.from({ length: n }, (_, i) => lo * Math.pow(hi / lo, (i + 1) / (n + 1)));
 const tokenPathOf = (route) => [route[0].tokenIn.symbol, ...route.map(e => e.tokenOut.symbol)];
 const dexPathOf = (route) => route.map(e => `${e.dexName}${e.stable ? '(stable)' : ''}`).join(' → ');
-const toBps = (circ) => Math.round((Math.exp(circ) - 1) * 10000);
+// Two decimals of a basis point: real DEX edges are routinely under 1 bps, and rounding
+// them to a whole basis point turned them into zero (never armed, never traded).
+const toBps = (circ) => Math.round((Math.exp(circ) - 1) * 1000000) / 100;
 const samePoolRoundTrip = (r) => r.length === 2 && r[0].dexId === r[1].dexId && r[0].fee === r[1].fee && !!r[0].stable === !!r[1].stable;
 
 // A geometric grid from $1 to the real borrowable ceiling. No fixed maximum and no
@@ -114,6 +120,46 @@ async function sweep(rpcUrl, plans, ctxFor) {
 
 const bestOf = (list) => list.reduce((a, b) => (BigInt(b.netUsdUnits) > BigInt(a.netUsdUnits) ? b : a));
 
+// Fixed start-token order + a cycle cap means the cap always fills from the same corner of
+// the graph and the later start tokens are never enumerated. Rotating the order each scan
+// makes coverage sweep the whole graph instead of one corner of it.
+let startCursor = 0;
+function rotateStarts(tokens) {
+  if (tokens.length < 2) return tokens;
+  const at = startCursor++ % tokens.length;
+  return [...tokens.slice(at), ...tokens.slice(0, at)];
+}
+
+// Mean reversion is a regime signal, not a magnitude: it tilts near-ties and can never let
+// a much smaller spread outrank a larger one (weight 0.8–1.3 → tilt 0.97–1.045).
+const tilt = (x) => 0.85 + 0.15 * (x.reversion?.weight || 1);
+const workOrder = (a, b) => {
+  const pa = a.hint?.priority || 0, pb = b.hint?.priority || 0;
+  if (pa !== pb) return pb - pa;
+  return b.circ * tilt(b) - a.circ * tilt(a);
+};
+
+// The product of each hop's own $10 quote is only an estimate: every hop is probed at $10
+// of ITS token, so a loop through an expensive intermediate is priced as if $10 flowed
+// through every hop. The surviving loops are chained for real at the probe size, so the
+// break-even gate and the settlement plane see the true spread rather than an estimate.
+async function chainProbe(rpcUrl, items, priceOf) {
+  if (!items.length) return [];
+  const jobs = items.map(x => {
+    const start = x.route[0].tokenIn;
+    return { route: x.route, amountIn: usdToBaseUnits(PROBE_USD, priceOf(start), start.decimals) };
+  });
+  const raws = await simulateBatch(rpcUrl, jobs);
+  const out = [];
+  items.forEach((x, i) => {
+    const raw = raws[i];
+    if (!raw || raw.amountIn <= 0n) return;
+    const circ = Math.log(Number(raw.finalOut) / Number(raw.amountIn));
+    if (Number.isFinite(circ)) out.push({ ...x, circ });
+  });
+  return out;
+}
+
 export async function scanChain(chain, config, log, options = {}) {
   const cc = CHAINS[chain];
   const rpcUrl = config.rpc_urls[chain];
@@ -153,25 +199,27 @@ export async function scanChain(chain, config, log, options = {}) {
       getFlashTerms(rpcUrl, chain, startTokens.map(t => t.address)),
     ]);
     recordPools(chain, edges, quotes);
+    // The budget controller measures the discovery cost it actually controls (probes and
+    // quotes), not the whole scan: sizing work grows with the opportunities found, so
+    // charging it to the edge budget made every good cycle shrink the next one.
+    recordChainLatency(chain, Date.now() - t0);
     const best = bestEdges(edges, quotes);
     const hints = getRouteHints(chain);
-    const scored = enumerateCycles(best, startTokens.map(t => t.address), config.max_hops, 4000)
+    const enumerated = enumerateCycles(best, rotateStarts(startTokens).map(t => t.address), config.max_hops, 4000)
       .filter(r => !samePoolRoundTrip(r) && !shouldSkipRoute(r, chain))
       .map(route => {
         for (const e of route) e.__quote = quotes[edgeKey(e)];
         const hint = hints[routeHintKey(chain, route)];
         // Modified mean reversion fitted on this loop's own plane history: a route whose
         // spread snaps back earns a higher weight, so a reduced sweep budget is spent where
-        // the capture is most repeatable. The weight orders work; it never gates profit.
+        // the capture is most repeatable. The weight only tilts near-ties; it never gates profit.
         const reversion = meanReversionPrior(getPlaneState(chain, loopKey(route))?.obs || []);
         return { route, circ: circulation(route), hint: hint || null, reversion };
       })
-      .filter(x => Number.isFinite(x.circ))
-      .sort((a, b) => {
-        const pa = a.hint?.priority || 0, pb = b.hint?.priority || 0;
-        if (pa !== pb) return pb - pa;
-        return b.circ * b.reversion.weight - a.circ * a.reversion.weight;
-      });
+      .filter(x => Number.isFinite(x.circ) && x.circ > VERIFY_TOLERANCE)
+      .sort(workOrder);
+
+    const scored = (await chainProbe(rpcUrl, enumerated.slice(0, VERIFY_LIMIT), priceOf)).sort(workOrder);
 
     const feeBps = Number(flashTerms[config.flash_loan_provider]?.feeBps ?? 0);
     const breakEven = Math.log(1 + feeBps / 10000);
@@ -281,13 +329,12 @@ export async function scanChain(chain, config, log, options = {}) {
     const realizedUnits = candidates.reduce((s, c) => s + (BigInt(c.netUsdUnits) > 0n ? BigInt(c.netUsdUnits) : 0n), 0n);
     const plane = planeSummary();
     const elapsed = Date.now() - t0;
-    recordChainLatency(chain, elapsed);
     const trimNote = budget.dropped.length ? `, budget skipped ${budget.dropped.join('/')}` : '';
     const deadNote = deadSkipped > 0 ? `, ${deadSkipped} dead edges skipped` : '';
     log('scan', `${chain}: block ${gasCtx.blockNumber}, ${Object.keys(quotes).length} live pools, ${aboveBreakEven.length} above break-even, ${candidates.length} armed/sized, ${warming.length} warming${top ? `, tightest ${top.spreadBps} bps` : ''} · plane ${plane.armed} armed / ${plane.warming} warming · ${edges.length} edges in ${elapsed}ms${trimNote}${deadNote}`);
     return {
       chain, connected: true, block: gasCtx.blockNumber, gasCtx, livePools: Object.keys(quotes).length,
-      cycles: scored.length, candidates: allCandidates, nearMisses,
+      cycles: enumerated.length, candidates: allCandidates, nearMisses,
       bestSpreadBps: top?.spreadBps ?? null,
       realizedProfitUsd: unitsToNumber(realizedUnits),
       realizedProfitUnits: realizedUnits.toString(),

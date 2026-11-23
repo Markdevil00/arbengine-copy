@@ -65,7 +65,10 @@ export function reduceObservation(previous, observation, options = {}) {
   const obs = {
     ts: Number(observation.ts) || Date.now(),
     block: Number(observation.block) || 0,
-    spreadBps: Math.round(Number(observation.spreadBps) || 0),
+    // Two decimals of a basis point. Rounding to whole bps made every sub-1 bps edge read
+    // as zero, so it could never arm and never trade — the engine went quiet as the
+    // remaining larger spreads were consumed.
+    spreadBps: Math.round((Number(observation.spreadBps) || 0) * 100) / 100,
     netUnits: String(observation.netUnits ?? '0'),
     sizeUsd: Number(observation.sizeUsd) || 0,
   };

@@ -10,13 +10,14 @@ import { hasSponsor, cdpUrlFor, cdpProjectId, CDP_ENTITY_ID_LIVE } from './freeT
 import executionEncodingTests from '@/lib/executionEncodingTests';
 import { auditMicroProfit } from './microProfit';
 import { profitSpectrum } from './profitSpectrum';
-import { nextSizeOptimum } from './optimizer';
+import { nextSizeOptimum, dynamicDelay } from './optimizer';
 import { CHAINS } from './chainConfig';
 import {
   chainLoad, dexEdgeCount, pairsFor, phoneSafeDexes, dexesForChain, tokenCountFor,
   trimEdgesToBudget, adaptiveChainBudget, recordChainLatency, PHONE_CHAIN_CALL_BUDGET,
 } from './dexCatalog';
 import { meanReversionPrior } from './meanReversion';
+import { observe, shouldSkipRoute, resetPruning } from './pathPruning';
 import { dynamicSlippageBps, dynamicGasMultiplier, dynamicGasLimit, congestionIndex, congestionFromFees } from './dynamicParams';
 import { CEILING_PROFILES, CEILING_PROFILE_IDS, profileSettings, matchCeilingProfile } from './ceilingProfiles';
 
@@ -381,6 +382,52 @@ export function runSystemTests() {
     const fits = dynamicGasLimit(heavy, balanced, { hops: 4, congestion: 0.5 });
     assert(!fits.overCeiling && fits.gasLimit <= balanced.max_gas_limit, `balanced must fit ${fits.gasLimit}`);
     return `micro refuses ${refused.gasLimit.toLocaleString()} > ${micro.max_gas_limit.toLocaleString()}; balanced fits`;
+  }));
+
+  // ── Detection stays alive on small edges and cannot starve itself ─────────
+  results.push(t('Sub-basis-point spreads are kept, never rounded to zero', () => {
+    let s = reduceObservation(null, { ts: 1000, block: 500, spreadBps: 0.4 }, PLANE);
+    s = reduceObservation(s, { ts: 4000, block: 501, spreadBps: 0.35 }, PLANE);
+    s = reduceObservation(s, { ts: 7500, block: 502, spreadBps: 0.3 }, PLANE);
+    assert(s.armed, `a 0.3 bps edge must still arm, got ${s.status}`);
+    assert(s.latestSpreadBps === 0.3, `spread quantised to ${s.latestSpreadBps}`);
+    return `armed at ${s.latestSpreadBps} bps after ${s.streak} polls`;
+  }));
+
+  results.push(t('A slow cycle can never collapse the edge budget', () => {
+    recordChainLatency('latency-collapse', 60000);
+    const next = adaptiveChainBudget({ scan_interval_ms: 8000, per_chain_call_budget: 1200 }, 'latency-collapse');
+    assert(next >= 600, `budget fell to ${next}, below half the ceiling`);
+    return `60s discovery → ${next} edges, half the ceiling retained`;
+  }));
+
+  results.push(t('The configured scan interval is the cadence, not an 8s cap', () => {
+    assert(dynamicDelay(30000, false) === 30000, `30s cadence became ${dynamicDelay(30000, false)}ms`);
+    assert(dynamicDelay(30000, true) === 2000, 'a hot cycle must poll at the 2s floor');
+    assert(dynamicDelay(1000, false) === 2000, 'nothing scans faster than 2s');
+    return '30s cadence honoured; hot cycle 2s';
+  }));
+
+  results.push(t('A pruned route comes back after its cooldown, and only itself', () => {
+    resetPruning();
+    const route = [
+      { tokenIn: { symbol: 'A' }, tokenOut: { symbol: 'B' }, dexId: 'x', fee: 0 },
+      { tokenIn: { symbol: 'B' }, tokenOut: { symbol: 'A' }, dexId: 'y', fee: 0 },
+    ];
+    const cand = { chain: 'test', route, tokenPath: ['A', 'B', 'A'], netUsd: -0.5 };
+    for (let i = 0; i < 6; i++) observe(cand);
+    assert(shouldSkipRoute(route, 'test'), 'a repeatedly losing route must be pruned');
+    const sibling = [{ ...route[0], dexId: 'z' }, route[1]];
+    assert(!shouldSkipRoute(sibling, 'test'), 'another DEX on the same tokens must stay live');
+    const realNow = Date.now;
+    Date.now = () => realNow() + 61000;
+    try {
+      assert(!shouldSkipRoute(route, 'test'), 'the route must return after the cooldown');
+    } finally {
+      Date.now = realNow;
+      resetPruning();
+    }
+    return 'pruned for 60s then re-tested; a sibling DEX is never pruned with it';
   }));
 
   for (const [name, check] of executionEncodingTests()) results.push(t(name, check));

@@ -6,8 +6,16 @@ const HISTORY_LIMIT = 6;
 const COOLDOWN_MS = 60 * 1000;
 const store = {};
 
+// The key is the whole route, DEX and fee tier included. Keyed on the token path alone,
+// one losing pool on A→B→C pruned every profitable variant of A→B→C with it.
+const signatureOf = (route) => (route || [])
+  .map(e => `${e.tokenIn?.symbol}>${e.dexId}${e.fee || ''}${e.stable ? 's' : ''}`)
+  .join('|');
+
 export function routeKey(candidate) {
-  return `${candidate.chain}:${(candidate.tokenPath || []).join('>')}`;
+  const sig = signatureOf(candidate.route);
+  if (sig) return `${candidate.chain}:${sig}`;
+  return `${candidate.chain}:${candidate.dexPath || ''}:${(candidate.tokenPath || []).join('>')}`;
 }
 
 export function observe(candidate) {
@@ -29,10 +37,20 @@ export function isPruned(candidate) {
   return !!(s && s.pruned);
 }
 
+// The cooldown is evaluated here, at read time. A pruned route is filtered out before it is
+// ever observed again, so waiting for the next observation to release it meant a pruned
+// route was excluded for the rest of the session — the permanent drop the comments promise
+// never happens.
 export function shouldSkipRoute(route, chain) {
-  const symbols = [route[0].tokenIn.symbol, ...route.map(e => e.tokenOut.symbol)];
-  const s = store[`${chain}:${symbols.join('>')}`];
-  return !!(s && s.pruned);
+  const s = store[`${chain}:${signatureOf(route)}`];
+  if (!s || !s.pruned) return false;
+  if (Date.now() - s.lastSeen > COOLDOWN_MS) {
+    s.pruned = false;
+    s.count = 0;
+    s.sumNet = 0;
+    return false;
+  }
+  return true;
 }
 
 export function getStats() {
