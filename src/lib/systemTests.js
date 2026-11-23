@@ -18,6 +18,7 @@ import {
 } from './dexCatalog';
 import { meanReversionPrior } from './meanReversion';
 import { dynamicSlippageBps, dynamicGasMultiplier, dynamicGasLimit, congestionIndex, congestionFromFees } from './dynamicParams';
+import { CEILING_PROFILES, CEILING_PROFILE_IDS, profileSettings, matchCeilingProfile } from './ceilingProfiles';
 
 const t = (name, fn) => {
   try {
@@ -339,6 +340,47 @@ export function runSystemTests() {
     assert(congestionFromFees({ maxFeePerGas: 120n, maxPriorityFeePerGas: 20n }) === congestionIndex({ baseFee: 100n, tip: 20n }), 'fee quotes must reduce to base plus tip');
     assert(congestionFromFees({ maxFeePerGas: '0x78', maxPriorityFeePerGas: '0x14' }) === congestionFromFees({ maxFeePerGas: 120n, maxPriorityFeePerGas: 20n }), 'hex and bigint quotes agree');
     return 'tip / base fee, clamped, hex or bigint';
+  }));
+
+  // ── One profile pick sets every ceiling, and the engine stays under it ────
+  results.push(t('Every engine profile sets its full bundle and is recognised back', () => {
+    for (const id of CEILING_PROFILE_IDS) {
+      const bundle = profileSettings(id);
+      const saved = sanitizeConfig({ ...bundle, chains_enabled: ['base'], profit_destination_wallet: '0xabc' });
+      assert(saved.ceiling_profile === id, `${id} saved as ${saved.ceiling_profile}`);
+      assert(saved.max_hops === bundle.max_hops, `${id} hops ${saved.max_hops}`);
+      assert(saved.slippage_tolerance_bps === bundle.slippage_tolerance_bps, `${id} slippage ${saved.slippage_tolerance_bps}`);
+      assert(saved.gas_multiplier === bundle.gas_multiplier, `${id} multiplier ${saved.gas_multiplier}`);
+      assert(saved.max_gas_limit === bundle.max_gas_limit, `${id} max gas ${saved.max_gas_limit}`);
+      assert(matchCeilingProfile(saved) === id, `${id} must match itself`);
+    }
+    assert(matchCeilingProfile({ ...profileSettings('balanced'), max_gas_limit: 1234567 }) === 'custom', 'an edited ceiling must read as custom');
+    return `${CEILING_PROFILE_IDS.length} profiles round-trip through save`;
+  }));
+
+  results.push(t('No profile can be priced above its own ceilings', () => {
+    for (const id of CEILING_PROFILE_IDS) {
+      const cfg = sanitizeConfig({ ...profileSettings(id), chains_enabled: ['base'] });
+      for (const congestion of [0, 0.5, 1]) {
+        for (const spreadBps of [0, 80, 400]) {
+          assert(dynamicSlippageBps(cfg, { hops: cfg.max_hops, spreadBps, congestion }) <= cfg.slippage_tolerance_bps, `${id} slippage over ceiling`);
+          assert(dynamicGasMultiplier(cfg, { hops: cfg.max_hops, congestion, latencyMs: 9000 }) <= cfg.gas_multiplier, `${id} gas over ceiling`);
+        }
+      }
+    }
+    return 'slippage and gas stay at or below the picked profile at every congestion and spread';
+  }));
+
+  results.push(t('A route over the max-gas ceiling is refused, never truncated', () => {
+    const heavy = 834440; // a 4-hop route with quoted gas
+    const micro = sanitizeConfig({ ...profileSettings('micro'), chains_enabled: ['base'] });
+    const refused = dynamicGasLimit(heavy, micro, { hops: 2, congestion: 0.5 });
+    assert(refused.overCeiling, `micro must refuse ${refused.gasLimit} gas`);
+    assert(refused.gasLimit === Math.ceil(heavy * refused.multiplier), 'the requirement is reported unchanged, not capped');
+    const balanced = sanitizeConfig({ ...profileSettings('balanced'), chains_enabled: ['base'] });
+    const fits = dynamicGasLimit(heavy, balanced, { hops: 4, congestion: 0.5 });
+    assert(!fits.overCeiling && fits.gasLimit <= balanced.max_gas_limit, `balanced must fit ${fits.gasLimit}`);
+    return `micro refuses ${refused.gasLimit.toLocaleString()} > ${micro.max_gas_limit.toLocaleString()}; balanced fits`;
   }));
 
   for (const [name, check] of executionEncodingTests()) results.push(t(name, check));

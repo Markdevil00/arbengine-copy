@@ -10,8 +10,8 @@ import {
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { CHAINS, FLASH_LOAN_PROVIDERS } from '@/lib/chainConfig';
-import { dynamicSlippageBps, dynamicGasMultiplier } from '@/lib/dynamicParams';
 import DexLoadPanel from './DexLoadPanel';
+import CeilingProfilePanel from './CeilingProfilePanel';
 import { EXECUTION_MODES, EXECUTION_MODE_LABELS, EXECUTION_MODE_HELP, chainMode } from '@/lib/chainExecution';
 import { CONFIG_LIMITS } from '@/lib/configLimits';
 import { CHAIN_COLORS } from '@/lib/chainStyles';
@@ -44,13 +44,10 @@ export default function EngineSettings({ config, onSave, onReset, isSaving }) {
   const [confirmReset, setConfirmReset] = useState(false);
   const set = (k, v) => setLocal(prev => ({ ...prev, [k]: v }));
   const dynamic = local.dynamic_params !== false;
-  const slipCalm = dynamicSlippageBps(local, { hops: local.max_hops, spreadBps: 60, congestion: 0.2 });
-  const slipBusy = dynamicSlippageBps(local, { hops: local.max_hops, spreadBps: 120, congestion: 0.9 });
-  const multCalm = dynamicGasMultiplier(local, { hops: local.max_hops, congestion: 0.2 });
-  const multBusy = dynamicGasMultiplier(local, { hops: local.max_hops, congestion: 0.9 });
   const handleReset = async () => {
     setConfirmReset(false);
-    if (await onReset()) clearDraft();
+    const ok = onReset ? await onReset() : false;
+    if (ok) clearDraft();
   };
 
   const toggleChain = (c) => set('chains_enabled', (local.chains_enabled || []).includes(c)
@@ -118,12 +115,11 @@ export default function EngineSettings({ config, onSave, onReset, isSaving }) {
         </div>
       </section>
 
+      <CeilingProfilePanel local={local} set={set} />
+
       <section className="p-4 rounded-lg border bg-card space-y-3">
         <h3 className="text-sm font-semibold">Execution & risk</h3>
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          <NumberSetting label="Max hops" value={local.max_hops} onChange={v => set('max_hops', v)} limits="max_hops" />
-          <NumberSetting label={dynamic ? 'Slippage ceiling (bps)' : 'Slippage (bps)'} value={local.slippage_tolerance_bps} onChange={v => set('slippage_tolerance_bps', v)} limits="slippage_tolerance_bps" />
-          <NumberSetting label={dynamic ? 'Gas multiplier ceiling' : 'Gas multiplier'} value={local.gas_multiplier} onChange={v => set('gas_multiplier', v)} limits="gas_multiplier" />
           <NumberSetting label="Scan interval (ms)" value={local.scan_interval_ms} onChange={v => set('scan_interval_ms', v)} limits="scan_interval_ms" />
           <NumberSetting label="Confirmation polls" value={local.persistence_polls} onChange={v => set('persistence_polls', v)} limits="persistence_polls" />
           <NumberSetting label="Confirmation window (ms)" value={local.persistence_window_ms} onChange={v => set('persistence_window_ms', v)} limits="persistence_window_ms" />
@@ -150,11 +146,11 @@ export default function EngineSettings({ config, onSave, onReset, isSaving }) {
           <div className="flex items-center gap-2"><Switch checked={local.dry_run_mode} onCheckedChange={v => set('dry_run_mode', v)} /> <Label className="text-xs">Dry-run mode (simulate, don't send)</Label></div>
         </div>
         <div className="pt-2 border-t space-y-1">
-          <div className="flex items-center gap-2"><Switch checked={dynamic} onCheckedChange={v => set('dynamic_params', v)} /> <Label className="text-xs">Dynamic slippage and gas headroom</Label></div>
+          <div className="flex items-center gap-2"><Switch checked={dynamic} onCheckedChange={v => set('dynamic_params', v)} /> <Label className="text-xs">Move dynamically below the trade ceilings</Label></div>
           <p className="text-[10px] text-muted-foreground leading-snug">
             {dynamic
-              ? `Computed per trade: ${slipCalm}–${slipBusy} bps slippage and ${multCalm.toFixed(2)}×–${multBusy.toFixed(2)}× gas, from the edge, hop count, live fees and measured latency. The two values above are the ceilings.`
-              : 'Off: the configured slippage and gas multiplier are used unchanged on every trade.'}
+              ? 'On: each trade is priced from the edge, hop count, live fees and measured latency, always at or below the ceilings you picked above.'
+              : 'Off: the ceiling values are used unchanged on every trade.'}
           </p>
         </div>
       </section>
@@ -180,7 +176,7 @@ export default function EngineSettings({ config, onSave, onReset, isSaving }) {
           <AlertDialogHeader>
             <AlertDialogTitle>Reset engine settings?</AlertDialogTitle>
             <AlertDialogDescription>
-              Hops, slippage, gas multiplier, scan cadence, confirmation, DEX selection, scan budget and execution flags go back to their defaults, in this browser and in your account. Your wallet, RPC endpoints, CDP credentials and deployed executors are kept.
+              The engine profile goes back to Balanced, with hops, slippage, gas multiplier, max gas, scan cadence, confirmation, DEX selection, scan budget and execution flags at their defaults, in this browser and in your account. Your wallet, RPC endpoints, CDP credentials and deployed executors are kept.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

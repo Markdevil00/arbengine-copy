@@ -11,7 +11,7 @@ import { cdpEndpoint, isWalletAddress, requirePolicyConfirmation } from '@/lib/c
 import { chainMode } from '@/lib/chainExecution';
 import { sendAndWait } from '@/lib/tx';
 import { estimateGasForRoute } from '@/lib/gas';
-import { congestionFromFees, dynamicGasLimit } from '@/lib/dynamicParams';
+import { congestionFromFees, dynamicGasLimit, gasCeilingError } from '@/lib/dynamicParams';
 
 const OPERATOR = selector('operator()');
 const OWNER = selector('owner()');
@@ -78,9 +78,10 @@ export async function executeTrade({ candidate, config, signer, addLog }) {
     for (const call of calls) {
       const gas = await estimateGas(rpcUrl, { from: signer.address, to: call.target, data: call.data })
         || estimateGasForRoute(candidate.steps, candidate.provider, { chain: candidate.chain });
-      const { gasLimit } = dynamicGasLimit(gas, config, {
+      const { gasLimit, overCeiling, ceiling } = dynamicGasLimit(gas, config, {
         hops: candidate.steps.length, congestion, latencyMs: candidate.confirmationLagMs ?? 0,
       });
+      if (overCeiling) throw new Error(gasCeilingError(gasLimit, ceiling, candidate.chain));
       const nonce = await getNonce(rpcUrl, signer.address);
       const sent = await sendAndWait(rpcUrl, signer.priv, {
         nonce,

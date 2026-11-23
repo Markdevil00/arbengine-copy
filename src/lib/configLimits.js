@@ -1,11 +1,12 @@
 import { CHAINS, FLASH_LOAN_PROVIDERS, STRATEGY_PRESETS, DEFAULT_DEXES, DEFAULT_CONFIG, RPC_PROVIDERS } from './chainConfig';
 import { EXECUTION_MODES } from './chainExecution';
+import { matchCeilingProfile } from './ceilingProfiles';
 export { DEFAULT_CONFIG };
 
 // Every knob the engine reads, with the range the schema accepts. There is deliberately
-// no minimum-profit floor, no gas ceiling and no daily cap: a trade is executed when its
-// exact net is positive. The only limits left are physical (hop count, chain bounds) or
-// confirmation timing on the settlement plane.
+// no minimum-profit floor, no gas-cost ceiling and no daily cap: a trade is executed when
+// its exact net is positive. The limits left are physical (hop count, chain bounds),
+// confirmation timing on the settlement plane, and the user's own ceilings.
 export const CONFIG_LIMITS = {
   max_hops: {
     min: 2, max: 4, step: 1, recommended: 4, range: '2 – 4 hops',
@@ -22,6 +23,10 @@ export const CONFIG_LIMITS = {
   gas_multiplier: {
     min: 1.0, max: 3.0, step: 0.05, recommended: 1.15, range: '1.0× – 3.0×',
     impact: 'Headroom on the gas estimate for reporting and the direct-EOA path. It never changes a sponsored trade net.',
+  },
+  max_gas_limit: {
+    min: 100000, max: 5000000, step: 50000, recommended: 1000000, range: '100k – 5M gas',
+    impact: 'Gas units one trade may reserve. A route that needs more is not sent, so this caps how heavy a route the engine will take.',
   },
   max_trade_size_usd: {
     min: 0, max: Infinity, step: 100, recommended: 0, range: '0 = no cap',
@@ -82,6 +87,13 @@ export function sanitizeConfig(input) {
   c.slippage_tolerance_bps = clamp(Math.floor(Number(c.slippage_tolerance_bps) || 30), 1, 150);
   c.scan_interval_ms = clamp(Math.floor(Number(c.scan_interval_ms) || 3000), 2000, 60000);
   c.gas_multiplier = clamp(Number(c.gas_multiplier) || 1.15, 1.0, 3.0);
+  // Gas-unit ceiling per trade; 0 disables it. The profile label is derived from the three
+  // ceilings so the stored profile always matches the numbers actually used.
+  const gasCeiling = Number(c.max_gas_limit ?? 1000000);
+  c.max_gas_limit = Number.isFinite(gasCeiling) && gasCeiling > 0
+    ? clamp(Math.floor(gasCeiling), 100000, 5000000)
+    : 0;
+  c.ceiling_profile = matchCeilingProfile(c);
   c.persistence_polls = clamp(Math.floor(Number(c.persistence_polls) || 3), 1, 10);
   c.persistence_window_ms = clamp(Math.floor(Number(c.persistence_window_ms ?? 6000)), 0, 60000);
   c.persistence_retention_bps = clamp(Math.floor(Number(c.persistence_retention_bps) || 6000), 1000, 10000);

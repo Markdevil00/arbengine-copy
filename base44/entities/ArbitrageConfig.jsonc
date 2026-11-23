@@ -26,6 +26,20 @@
       "minimum": 2,
       "maximum": 4
     },
+    "ceiling_profile": {
+      "type": "string",
+      "enum": [
+        "micro",
+        "tight",
+        "balanced",
+        "aggressive",
+        "sniper",
+        "whale",
+        "custom"
+      ],
+      "default": "balanced",
+      "description": "One selection that sets max hops, slippage, gas multiplier and max-gas ceilings together. Recomputed from those values on every save, so the label always matches the numbers in force."
+    },
     "slippage_tolerance_bps": {
       "type": "number",
       "default": 30,
@@ -53,6 +67,13 @@
       "minimum": 1,
       "maximum": 3,
       "description": "Ceiling on gas headroom. With dynamic_params on, each trade uses a multiplier between 1.00 and this ceiling."
+    },
+    "max_gas_limit": {
+      "type": "number",
+      "default": 1000000,
+      "minimum": 0,
+      "maximum": 5000000,
+      "description": "Gas units one trade may reserve. A route whose required gas exceeds this ceiling is not sent. 0 disables the ceiling."
     },
     "max_trade_size_usd": {
       "type": "number",

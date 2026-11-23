@@ -14,7 +14,7 @@ import { validateCdpUrl, requirePolicyConfirmation } from '@/lib/cdpPolicy';
 import { signHash, eip191Hash, addressFromPriv } from '@/lib/secp256k1';
 import { normalizeAccountCalls, encodeAccountCalls, verifyAccountCalls } from '@/lib/accountCalls';
 import { INITIAL_GAS, applyGasEstimate, applyFinalPaymasterData, verifyFinalGas } from '@/lib/userOpGas';
-import { congestionFromFees, dynamicGasMultiplier } from '@/lib/dynamicParams';
+import { congestionFromFees, dynamicGasMultiplier, gasCeilingError } from '@/lib/dynamicParams';
 
 export const ENTRY_POINT = '0x5FF137D4b0FDCD49DcA30c7CF57E578a026d2789'; // v0.6
 export const ACCOUNT_FACTORY = '0x9406Cc6185a346906296840746125a0E44976454'; // SimpleAccountFactory v0.6
@@ -218,6 +218,12 @@ export async function prepareUserOperation({ config, chain = 'base', cdpUrl, rpc
     hops: Number(config?.max_hops) || 4, congestion: congestionFromFees(fees),
   });
   applyGasEstimate(op, estimated, { ...config, gas_multiplier: headroom }, deployed);
+  // The user's max-gas ceiling: refuse before sponsorship rather than send a route that
+  // cannot fit under it.
+  const gasCeiling = Math.max(0, Math.floor(Number(config?.max_gas_limit) || 0));
+  if (gasCeiling > 0 && BigInt(op.callGasLimit) > BigInt(gasCeiling)) {
+    throw new Error(gasCeilingError(BigInt(op.callGasLimit), gasCeiling));
+  }
   await signCurrent(); // Gas changes the hash; sign BEFORE requesting final sponsorship.
   const final = await rpc(endpoint, 'pm_getPaymasterData', params(), 45000);
   applyFinalPaymasterData(op, final);

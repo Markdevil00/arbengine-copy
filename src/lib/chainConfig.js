@@ -227,6 +227,8 @@ export const DEFAULT_CONFIG = {
   flash_loan_provider: 'balancer',
   scan_interval_ms: 3000,
   gas_multiplier: 1.15,
+  max_gas_limit: 1000000,
+  ceiling_profile: 'balanced',
   max_trade_size_usd: 0,
   dynamic_params: true,
   persistence_polls: 3,

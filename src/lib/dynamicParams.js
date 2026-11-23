@@ -46,8 +46,17 @@ export function dynamicGasMultiplier(config = {}, { hops = 4, congestion = 0.5, 
   return round2(clamp(1 + 0.25 * bid + 0.12 * overrun + hopTerm, 1, ceiling));
 }
 
-// The gas limit a trade reserves, priced with its own hops and block conditions.
+// The gas limit a trade reserves, priced with its own hops and block conditions, and
+// measured against the user's max-gas ceiling. A route that needs more gas than the
+// ceiling is reported (overCeiling) so the sender refuses it instead of sending a
+// transaction that cannot fit.
 export function dynamicGasLimit(baseGas, config = {}, params = {}) {
   const multiplier = dynamicGasMultiplier(config, params);
-  return { multiplier, gasLimit: Math.ceil(Number(baseGas || 0) * multiplier) };
+  const gasLimit = Math.ceil(Number(baseGas || 0) * multiplier);
+  const ceiling = Math.max(0, Math.floor(Number(config?.max_gas_limit) || 0));
+  return { multiplier, gasLimit, ceiling, overCeiling: ceiling > 0 && gasLimit > ceiling };
+}
+
+export function gasCeilingError(gasLimit, ceiling, chain) {
+  return `Route needs ${Math.ceil(gasLimit).toLocaleString('en-US')} gas, above your ${Number(ceiling).toLocaleString('en-US')} max-gas ceiling${chain ? ` on ${chain}` : ''}. Raise the ceiling in Engine settings or use a shorter route.`;
 }
