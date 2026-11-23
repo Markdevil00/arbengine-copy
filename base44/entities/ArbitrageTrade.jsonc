@@ -46,11 +46,20 @@
     "profit_usd": {
       "type": "number"
     },
+    "profit_usd_exact": {
+      "type": "string",
+      "description": "Exact settled profit in USD, 12 decimal places, computed with BigInt."
+    },
     "gas_cost_usd": {
-      "type": "number"
+      "type": "number",
+      "description": "Always 0 for a sponsored trade; gas is billed separately."
     },
     "net_profit_usd": {
       "type": "number"
+    },
+    "net_profit_usd_exact": {
+      "type": "string",
+      "description": "Exact net in USD, 12 decimal places, computed with BigInt."
     },
     "tx_hash": {
       "type": "string"
@@ -86,6 +95,8 @@
       "type": "string",
       "enum": [
         "cdp_paymaster",
+        "direct_eoa",
+        "custom_paymaster",
         "raw_signer"
       ],
       "description": "How the trade was submitted."

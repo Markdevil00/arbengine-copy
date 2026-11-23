@@ -49,13 +49,14 @@ export function deriveFromScans(chainResults = [], config = {}) {
   const avgNetUsd = executable.length
     ? executable.reduce((s, c) => s + c.netUsd, 0) / executable.length
     : 0;
-  const simsPerScan = Math.max(1, Number(config.sim_candidates_per_chain) || 12);
+  const sized = candidates.filter(c => c.status !== 'warming');
+  const armedShare = candidates.length ? sized.length / candidates.length : 0;
   return {
     basis: 'scans',
     sampleSize: candidates.length,
-    tradesPerHour: connected.length * (3_600_000 / interval) * simsPerScan * hitRate,
+    tradesPerHour: connected.length * (3_600_000 / interval) * armedShare * hitRate,
     avgNetUsd,
-    note: `${executable.length}/${candidates.length} loops cleared the floor`,
+    note: `${executable.length}/${candidates.length} profitable; ${candidates.length - sized.length} warming on the settlement plane`,
   };
 }
 

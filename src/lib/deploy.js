@@ -1,13 +1,16 @@
-// Deploy only through the user's CDP-sponsored smart account; never a paid EOA.
+// Deploy through the CDP-sponsored smart account, or directly from the unlocked signer
+// EOA on chains where the user chose Direct EOA. Both paths use the same canonical
+// CREATE2 factory address, so a launch is verifiable and predictable on every chain.
 import { strip, kek } from './abi';
+import { keccak_256 } from 'js-sha3';
 import { CHAINS } from './chainConfig';
-import { rpc, isContract, getTxReceipt, getCode } from './rpcProvider';
+import { rpc, isContract, getTxReceipt, getNonce, estimateGas } from './rpcProvider';
 import { encodeConstructorArgs } from './executorAbi';
-import { submitSponsoredCall, getSmartAccountAddress } from './paymaster';
+import { submitSponsoredCall, getSmartAccountAddress, CREATE2_PROXY } from './paymaster';
 import { cdpEndpoint, isWalletAddress } from '@/lib/cdpPolicy';
+import { chainMode } from '@/lib/chainExecution';
+import { sendAndWait } from '@/lib/tx';
 import { loadArtifact } from './contracts/artifact';
-
-const CREATE2_PROXY = '0x4e59b44847b379578588920cA78FbF26c0B4956C';
 
 // Returns the precompiled, integrity-checked ArbExecutor build (no in-browser compile needed).
 export function compileContract() {
@@ -20,6 +23,19 @@ export async function predictCreate2Address(rpcUrl, owner, aavePool, balancerVau
   const s = strip(salt).padStart(64, '0');
   const raw = 'ff' + strip(CREATE2_PROXY) + s + initHash;
   return '0x' + kek(raw).slice(-40);
+}
+
+export function launchSalt(chain, owner) {
+  return '0x' + keccak_256(`${strip(owner)}:${CHAINS[chain]?.id || 0}:arb-executor`);
+}
+
+async function feeData(rpcUrl) {
+  let tip = 1000000n;
+  try { tip = BigInt(await rpc(rpcUrl, 'eth_maxPriorityFeePerGas', [])); } catch { /* default tip */ }
+  const block = await rpc(rpcUrl, 'eth_getBlockByNumber', ['latest', false]);
+  const base = block?.baseFeePerGas ? BigInt(block.baseFeePerGas) : 0n;
+  const maxFee = base > 0n ? base * 2n + tip : BigInt(await rpc(rpcUrl, 'eth_gasPrice', []));
+  return { maxFeePerGas: maxFee, maxPriorityFeePerGas: tip };
 }
 
 export async function deployViaCdp({ config, chain = 'base', cdpUrl, rpcUrl, owner, ownerPriv, bytecode, aavePool, balancerVault, profitReceiver, addLog, chainId = 8453 }) {
@@ -40,11 +56,42 @@ export async function deployViaCdp({ config, chain = 'base', cdpUrl, rpcUrl, own
   });
   const r = await getTxReceipt(rpcUrl, txHash);
   if (r && r.status === '0x1' && await isContract(rpcUrl, predicted)) return predicted;
-  // fall back to scanning: the CREATE2 proxy emits no event, so use the predicted addr.
   if (await isContract(rpcUrl, predicted)) return predicted;
   throw new Error('Deploy transaction failed or timed out');
 }
 
+// Direct launch: the signer EOA owns the executor and pays the chain's gas. No CDP
+// project, portal or paymaster policy is involved.
+export async function deployViaEoa({ chain, config, signer, bytecode, aavePool, balancerVault, profitReceiver, addLog }) {
+  const cc = CHAINS[chain];
+  const rpcUrl = config.rpc_urls[chain];
+  const owner = signer.address;
+  const salt = launchSalt(chain, owner);
+  const predicted = await predictCreate2Address(rpcUrl, owner, aavePool, balancerVault, profitReceiver, bytecode, salt);
+  if (await isContract(rpcUrl, predicted)) {
+    addLog?.('info', `Executor already launched at ${predicted}`);
+    return { address: predicted, txHash: '', alreadyLaunched: true };
+  }
+  const initCode = strip(bytecode) + strip(encodeConstructorArgs(owner, aavePool, balancerVault, profitReceiver));
+  const data = salt + initCode;
+  const gas = await estimateGas(rpcUrl, { from: owner, to: CREATE2_PROXY, data }) || 3500000;
+  const fees = await feeData(rpcUrl);
+  const nonce = await getNonce(rpcUrl, owner);
+  addLog?.('execute', `Launching ArbExecutor from the signer EOA on ${chain} (predicted ${predicted.slice(0, 10)}…)…`);
+  const sent = await sendAndWait(rpcUrl, signer.priv, {
+    nonce,
+    maxPriorityFeePerGas: fees.maxPriorityFeePerGas,
+    maxFeePerGas: fees.maxFeePerGas,
+    gasLimit: Math.ceil(gas * (Number(config.gas_multiplier) || 1.15)),
+    to: CREATE2_PROXY,
+    value: 0n,
+    data,
+  }, cc.id);
+  if (!sent.receipt || sent.receipt.status !== '0x1' || !(await isContract(rpcUrl, predicted))) {
+    throw new Error(`Executor launch failed on ${chain}. Fund the signer with that chain's native gas and retry.`);
+  }
+  return { address: predicted, txHash: sent.hash, alreadyLaunched: false };
+}
 
 export async function deployExecutor({ chain, config, signer, bytecode, addLog }) {
   const cc = CHAINS[chain];
@@ -53,6 +100,12 @@ export async function deployExecutor({ chain, config, signer, bytecode, addLog }
   const bal = cc.flashLoanProviders.balancer?.vault || '0x0000000000000000000000000000000000000000';
   const profitReceiver = config.profit_destination_wallet;
   if (!isWalletAddress(profitReceiver)) throw new Error('Save a valid profit destination wallet before deploying.');
+
+  if (chainMode(config, chain) === 'direct_eoa') {
+    const out = await deployViaEoa({ chain, config, signer, bytecode, aavePool: aave, balancerVault: bal, profitReceiver, addLog });
+    return out.address;
+  }
+
   const cdpUrl = cdpEndpoint(config, chain);
   return deployViaCdp({
     config, chain, cdpUrl, rpcUrl, owner: signer.address, ownerPriv: signer.priv,

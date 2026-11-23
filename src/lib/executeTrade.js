@@ -1,15 +1,30 @@
-// All state-changing calls use the user's CDP policy; no paid fallback.
+// Atomic execution. Every mode runs the same executor calldata: flash loan → swaps →
+// repay in one transaction. Profit always stays with the executor's configured receiver;
+// nothing is bridged or diverted to another chain.
 import { strip, addrWord, selector } from './abi';
 import { keccak_256 } from 'js-sha3';
 import { CHAINS } from './chainConfig';
-import { rpc, getTxReceipt } from './rpcProvider';
+import { rpc, getTxReceipt, getNonce, estimateGas } from './rpcProvider';
 import { encodeExecuteCall, PROVIDER_NUM } from './executorAbi';
 import { submitSponsoredCall, getSmartAccountAddress } from './paymaster';
 import { cdpEndpoint, isWalletAddress, requirePolicyConfirmation } from '@/lib/cdpPolicy';
 import { chainMode } from '@/lib/chainExecution';
+import { sendAndWait } from '@/lib/tx';
+import { estimateGasForRoute } from '@/lib/gas';
 
-const EXEC = selector('execute(uint8,address,uint256,uint256,(uint8,address,address,address,uint24,bool,address,uint256)[])');
 const OPERATOR = selector('operator()');
+const OWNER = selector('owner()');
+const RECEIVER = selector('profitReceiver()');
+const SET_RECEIVER = selector('setProfitReceiver(address)');
+
+async function feeData(rpcUrl) {
+  let tip = 1000000n;
+  try { tip = BigInt(await rpc(rpcUrl, 'eth_maxPriorityFeePerGas', [])); } catch { /* default tip */ }
+  const block = await rpc(rpcUrl, 'eth_getBlockByNumber', ['latest', false]);
+  const base = block?.baseFeePerGas ? BigInt(block.baseFeePerGas) : 0n;
+  const maxFee = base > 0n ? base * 2n + tip : BigInt(await rpc(rpcUrl, 'eth_gasPrice', []));
+  return { maxFeePerGas: maxFee, maxPriorityFeePerGas: tip };
+}
 
 export async function executeTrade({ candidate, config, signer, addLog }) {
   const cc = CHAINS[candidate.chain];
@@ -19,48 +34,68 @@ export async function executeTrade({ candidate, config, signer, addLog }) {
 
   const mode = chainMode(config, candidate.chain);
   if (mode === 'scan_only') throw new Error(`${candidate.chain} is set to scan only. Choose an execution mode for it in Settings.`);
+  if (!isWalletAddress(config.profit_destination_wallet)) throw new Error('Save a valid profit receiver wallet first.');
 
-  const cdpUrl = cdpEndpoint(config, candidate.chain);
-  const account = await getSmartAccountAddress(rpcUrl, signer.address);
-  requirePolicyConfirmation(config, candidate.chain, account, executor);
+  const direct = mode === 'direct_eoa';
+  const account = direct ? signer.address : await getSmartAccountAddress(rpcUrl, signer.address);
   const op = await rpc(rpcUrl, 'eth_call', [{ to: executor, data: '0x' + OPERATOR }, 'latest']);
-  const owner = await rpc(rpcUrl, 'eth_call', [{ to: executor, data: '0x' + selector('owner()') }, 'latest']);
+  const owner = await rpc(rpcUrl, 'eth_call', [{ to: executor, data: '0x' + OWNER }, 'latest']);
   const accountAddr = account.toLowerCase();
   const isOwner = '0x' + owner.slice(-40).toLowerCase() === accountAddr;
   const isOperator = '0x' + op.slice(-40).toLowerCase() === accountAddr;
-  if (!isOwner && !isOperator) throw new Error('Executor must authorize the CDP smart account, not the signer EOA. Redeploy through the sponsored deployment flow.');
-  if (!isWalletAddress(config.profit_destination_wallet)) throw new Error('Save a valid profit destination wallet first.');
-  // Bridged: the remote leg sends profit to the Base smart account address, which your
-  // Base CDP policy already sponsors — so bridged profit lands where it can be swept,
-  // without a third-party bridge contract.
-  const bridged = mode === 'bridged' && candidate.chain !== 'base';
-  const receiverTarget = bridged
-    ? await getSmartAccountAddress(config.rpc_urls.base, signer.address)
-    : config.profit_destination_wallet;
+  if (!isOwner && !isOperator) {
+    throw new Error(direct
+      ? 'The executor does not authorize the signer EOA. Relaunch it from the Chain Launch panel so the EOA owns it.'
+      : 'The executor must authorize the CDP smart account. Relaunch it through the sponsored launch flow.');
+  }
+  if (!direct) requirePolicyConfirmation(config, candidate.chain, account, executor);
+
   const calls = [];
-  const receiver = await rpc(rpcUrl, 'eth_call', [{ to: executor, data: '0x' + selector('profitReceiver()') }, 'latest']);
+  const receiver = await rpc(rpcUrl, 'eth_call', [{ to: executor, data: '0x' + RECEIVER }, 'latest']);
+  const receiverTarget = config.profit_destination_wallet;
   if (('0x' + receiver.slice(-40)).toLowerCase() !== receiverTarget.toLowerCase()) {
-    if (!isOwner) throw new Error('Only the executor owner can change its profit destination. Redeploy with the saved destination.');
-    calls.push({ target: executor, data: '0x' + selector('setProfitReceiver(address)') + addrWord(receiverTarget) });
+    if (!isOwner) throw new Error('Only the executor owner can change its profit receiver. Relaunch with the saved receiver.');
+    calls.push({ target: executor, data: '0x' + SET_RECEIVER + addrWord(receiverTarget) });
   }
 
-  // Require half the expected net profit — safe against quote drift, still profitable.
-  const minProfit = candidate.netUsd > 0 ? BigInt(Math.floor(Number(candidate.steps[0].amountIn) * candidate.netUsd / Math.max(candidate.sizeUsd, 1) / 2)) : 1n;
+  // No profit guard: the atomic route either repays and leaves a positive balance or it
+  // reverts. minProfit = 0 lets sub-cent settlements through.
   const callData = encodeExecuteCall(
     PROVIDER_NUM[candidate.provider] ?? 0,
     candidate.startToken.address,
     candidate.steps[0].amountIn,
-    minProfit,
+    0n,
     candidate.steps
   );
-
   calls.push({ target: executor, data: callData });
-  addLog?.('info', `Submitting ${calls.length} call(s) on ${candidate.chain} via ${mode}${bridged ? ' — profit consolidates on the Base smart account' : ''}…`);
-  const txHash = await submitSponsoredCall({
-    config, chain: candidate.chain, cdpUrl, rpcUrl,
-    owner: signer.address, ownerPriv: signer.priv,
-    calls, chainId: cc.id, addLog,
-  });
+
+  addLog?.('info', `Submitting ${calls.length} call(s) on ${candidate.chain} via ${mode}…`);
+  let txHash;
+  if (direct) {
+    const fees = await feeData(rpcUrl);
+    for (const call of calls) {
+      const gas = await estimateGas(rpcUrl, { from: signer.address, to: call.target, data: call.data })
+        || estimateGasForRoute(candidate.steps, candidate.provider);
+      const nonce = await getNonce(rpcUrl, signer.address);
+      const sent = await sendAndWait(rpcUrl, signer.priv, {
+        nonce,
+        maxPriorityFeePerGas: fees.maxPriorityFeePerGas,
+        maxFeePerGas: fees.maxFeePerGas,
+        gasLimit: Math.ceil(gas * (Number(config.gas_multiplier) || 1.15)),
+        to: call.target,
+        value: 0n,
+        data: call.data,
+      }, cc.id);
+      txHash = sent.hash;
+      if (!sent.receipt || sent.receipt.status !== '0x1') throw new Error(`Transaction failed on ${candidate.chain}: ${sent.hash}`);
+    }
+  } else {
+    txHash = await submitSponsoredCall({
+      config, chain: candidate.chain, cdpUrl: cdpEndpoint(config, candidate.chain), rpcUrl,
+      owner: signer.address, ownerPriv: signer.priv,
+      calls, chainId: cc.id, addLog,
+    });
+  }
   addLog?.('success', `Trade sent: ${txHash}`);
 
   const receipt = await getTxReceipt(rpcUrl, txHash);
@@ -79,5 +114,5 @@ export async function executeTrade({ candidate, config, signer, addLog }) {
       }
     }
   }
-  return { txHash, success, gasUsed, blockNumber, settledProfit, sponsored: true, mode, bridged };
+  return { txHash, success, gasUsed, blockNumber, settledProfit, sponsored: !direct, mode };
 }

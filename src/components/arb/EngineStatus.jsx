@@ -33,7 +33,7 @@ export default function EngineStatus({ running, scanning, cycle, results }) {
       <div className="p-3 rounded-lg border bg-card">
         <div className="flex items-center gap-2 text-muted-foreground"><Gauge className="w-3.5 h-3.5" /><span className="text-[11px]">Executable</span></div>
         <div className="text-sm font-semibold mt-1 text-emerald-600">{totalExec}</div>
-        <div className="text-[10px] text-muted-foreground">above threshold</div>
+        <div className="text-[10px] text-muted-foreground">confirmed executable</div>
       </div>
     </div>
   );

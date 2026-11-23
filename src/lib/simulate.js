@@ -1,23 +1,29 @@
 // Exact chained simulation: every hop's real output feeds the next hop's input, so price
 // impact compounds across the route. Many (route, size) jobs run together — hop i of all
 // jobs shares one multicall — so a full size sweep costs only `hops` RPC round-trips.
+//
+// Economics are BigInt end to end. Gas is sponsored and billed separately, so it is never
+// part of a trade's net: gross − flash premium only. Gas is still measured for reporting
+// and for the direct-EOA path, but it can never shrink a recorded profit.
 import { quoteBatch } from './quotes';
-import { estimateGasForRoute, gasCostUsd } from './gas';
+import { estimateGasForRoute, gasCostUsdUnits } from './gas';
 import { pickProvider } from './flashLoan';
 import { hasSponsor } from './freeTier';
+import { USD_SCALE, baseToUsd, unitsToNumber, usdUnits, formatUsd } from './precise';
 
 const toFloat = (v, d) => Number(v) / 10 ** d;
 
-// A paymaster covers this chain's gas, so gas is post-paid by the sponsor and is
-// never a cost of an individual trade. Resolved per chain.
+// A paymaster covers this chain's gas, so gas is post-paid by the sponsor. Kept for the
+// readiness UI; it never changes the economics.
 export const isSponsored = (chain, config) => hasSponsor(chain, config);
 
-// THE economics rule, in one place. A sponsored trade nets gross minus the flash
-// fee only: the sponsor is billed monthly, so gas must not shrink the spread, the
-// net, the floor comparison, or the recorded P&L.
-export function netEconomics({ grossUsd, flashFeeUsd, gasUsd, sponsored }) {
-  const gas = sponsored ? 0 : (gasUsd || 0);
-  return { gasUsd: gas, netUsd: grossUsd - flashFeeUsd - gas };
+// Compatibility wrapper for callers that still pass float USD. Gas is always zero here.
+export function netEconomics({ grossUsd, flashFeeUsd }) {
+  return { gasUsd: 0, netUsd: Number(grossUsd) - Number(flashFeeUsd) };
+}
+
+export function netEconomicsUnits({ grossUnits, flashFeeUnits }) {
+  return { gasUnits: 0n, netUnits: BigInt(grossUnits || 0) - BigInt(flashFeeUnits || 0) };
 }
 
 export async function simulateBatch(rpcUrl, jobs) {
@@ -42,12 +48,13 @@ export async function simulateBatchAtBlock(rpcUrl, jobs, blockTag) {
   return state.map((s, i) => (s.dead ? null : { amountIn: BigInt(jobs[i].amountIn), finalOut: s.cur, steps: s.steps }));
 }
 
-// Convert a raw simulation into USD economics with live flash fee, gas, and slippage-protected minOuts.
+// Convert a raw simulation into exact USD economics with live flash fee and slippage-protected minOuts.
 export function priceResult(raw, ctx) {
   if (!raw) return null;
-  const { start, startUsd, nativeUsd, flashTerms, gasCtx, config, sponsored } = ctx;
+  const { start, startUsd, nativeUsd, flashTerms, gasCtx, config } = ctx;
   const provider = pickProvider(flashTerms, config.flash_loan_provider, start.address, raw.amountIn);
   if (!provider) return null;
+  const priceUnits = BigInt(ctx.startPriceUnits ?? start.priceUnits ?? usdUnits(startUsd || 0));
   const slip = BigInt(config.slippage_tolerance_bps);
   const steps = raw.steps.map((s, i) => {
     const tol = slip * BigInt(i + 1) > 9999n ? 9999n : slip * BigInt(i + 1);
@@ -55,33 +62,38 @@ export function priceResult(raw, ctx) {
   });
   const flashFee = (raw.amountIn * BigInt(provider.feeBps)) / 10000n;
   const gross = raw.finalOut - raw.amountIn;
-  const gas = estimateGasForRoute(steps, provider.provider);
   const d = start.decimals;
-  const econ = netEconomics({
-    grossUsd: toFloat(gross, d) * startUsd,
-    flashFeeUsd: toFloat(flashFee, d) * startUsd,
-    gasUsd: gasCostUsd(gas, gasCtx, steps.length, nativeUsd, config.gas_multiplier),
-    sponsored,
-  });
+  const grossUnits = baseToUsd(gross, d, priceUnits);
+  const flashFeeUnits = baseToUsd(flashFee, d, priceUnits);
+  const netUnits = grossUnits - flashFeeUnits;
+  const gas = estimateGasForRoute(steps, provider.provider);
+  const nativePriceUnits = BigInt(ctx.nativePriceUnits ?? usdUnits(nativeUsd || 0));
+  const gasUnits = gasCostUsdUnits(gas, gasCtx, steps.length, nativePriceUnits, config.gas_multiplier);
   return {
     provider: provider.provider,
     feeBps: provider.feeBps,
     amountIn: raw.amountIn.toString(),
     finalOut: raw.finalOut.toString(),
-    sizeUsd: toFloat(raw.amountIn, d) * startUsd,
-    grossUsd: toFloat(gross, d) * startUsd,
-    flashFeeUsd: toFloat(flashFee, d) * startUsd,
-    gasUsd: econ.gasUsd,
+    sizeUsd: toFloat(raw.amountIn, d) * unitsToNumber(priceUnits),
+    sizeUsdUnits: baseToUsd(raw.amountIn, d, priceUnits).toString(),
+    startPriceUnits: priceUnits.toString(),
+    grossUsd: unitsToNumber(grossUnits),
+    grossUsdUnits: grossUnits.toString(),
+    flashFeeUsd: unitsToNumber(flashFeeUnits),
+    flashFeeUsdUnits: flashFeeUnits.toString(),
+    gasUsd: 0,
+    gasUsdEstimate: unitsToNumber(gasUnits),
     gas,
-    netUsd: econ.netUsd,
-    sponsored: !!sponsored,
+    netUsd: unitsToNumber(netUnits),
+    netUsdUnits: netUnits.toString(),
+    netUsdExact: formatUsd(netUnits, 12),
+    sponsored: true,
     steps,
   };
 }
 
-export function classify(netUsd, grossUsd, gasUsd, config) {
-  if (netUsd >= config.min_profit_usd && netUsd > 0 && gasUsd <= config.max_gas_cost_usd) return 'executable';
-  if (netUsd > 0) return 'below_threshold';
-  if (grossUsd > 0) return 'gas_bound';
-  return 'unprofitable';
+// Profitability is the only gate. Any positive exact net is executable; nothing else is.
+export function classify(netUnits) {
+  const n = typeof netUnits === 'bigint' ? netUnits : usdUnits(netUnits);
+  return n > 0n ? 'executable' : 'unprofitable';
 }

@@ -12,7 +12,8 @@ import { rpc } from './rpcProvider';
 import { CHAINS } from './chainConfig';
 import { decodeRevert } from './revertDecoder';
 import { getSmartAccountAddress } from '@/lib/paymaster';
-import { executesOnChain } from '@/lib/chainExecution';
+import { chainMode } from '@/lib/chainExecution';
+import { baseToUsd, unitsToNumber } from '@/lib/precise';
 
 export async function dryRun({ candidate, config, signer }) {
   const t0 = Date.now();
@@ -25,8 +26,9 @@ export async function dryRun({ candidate, config, signer }) {
     const flashTerms = await getFlashTerms(rpcUrl, candidate.chain, [candidate.startToken.address]);
     const raw = await simulateBatch(rpcUrl, [{ route: candidate.route, amountIn: BigInt(candidate.amountIn) }]);
     const r = priceResult(raw[0], {
-      start: candidate.startToken, startUsd: candidate.startUsd, nativeUsd: candidate.nativeUsd,
-      flashTerms, gasCtx, config, sponsored: candidate.sponsored,
+      start: candidate.startToken, startUsd: candidate.startUsd, startPriceUnits: candidate.startPriceUnits,
+      nativeUsd: candidate.nativeUsd, nativePriceUnits: candidate.nativePriceUnits,
+      flashTerms, gasCtx, config, sponsored: true,
     });
     if (!r) stages.push({ name: 'fresh_quote', ok: false, failed: true, reason: 'route no longer quotes' });
     else stages.push({ name: 'fresh_quote', ok: true, profitable: r.netUsd > 0, netUsd: r.netUsd, grossUsd: r.grossUsd, gasUsd: r.gasUsd, block: gasCtx.blockNumber });
@@ -40,10 +42,8 @@ export async function dryRun({ candidate, config, signer }) {
     if (!sim.ok) stages.push({ name: 'atomic_sim', ok: false, failed: true, reason: sim.reason });
     else {
       const d = candidate.startToken.decimals;
-      const profitUsd = (Number(sim.profit) / 10 ** d) * candidate.startUsd;
-      const gasUsd = candidate.sponsored ? 0 : sim.gasUsed ? (sim.gasUsed / 1e6) * (candidate.nativeUsd || 0) * 0.001 : 0;
-      const net = profitUsd - gasUsd;
-      stages.push({ name: 'atomic_sim', ok: true, profitable: sim.profit > 0n, profitUsd, gasUsd, netUsd: net, gasUsed: sim.gasUsed, finalBalance: sim.finalBalance.toString(), debt: sim.debt.toString(), gasNote: sim.gasNote });
+      const profitUsd = unitsToNumber(baseToUsd(sim.profit, d, BigInt(candidate.startPriceUnits || 0)));
+      stages.push({ name: 'atomic_sim', ok: true, profitable: sim.profit > 0n, profitUsd, gasUsd: 0, netUsd: profitUsd, gasUsed: sim.gasUsed, finalBalance: sim.finalBalance.toString(), debt: sim.debt.toString(), gasNote: sim.gasNote });
     }
   } catch (err) {
     stages.push({ name: 'atomic_sim', ok: false, failed: true, reason: err.message });
@@ -53,9 +53,8 @@ export async function dryRun({ candidate, config, signer }) {
   const executor = (config.executor_contracts || {})[candidate.chain];
   if (executor && signer) {
     try {
-      const minProfit = candidate.netUsd > 0 ? BigInt(Math.floor(Number(candidate.amountIn) * 0.0005)) : 1n;
-      const data = encodeExecuteCall(PROVIDER_NUM[candidate.provider] ?? 0, candidate.startToken.address, candidate.amountIn, minProfit, candidate.steps);
-      const from = executesOnChain(config, candidate.chain) ? await getSmartAccountAddress(rpcUrl, signer.address) : signer.address;
+      const data = encodeExecuteCall(PROVIDER_NUM[candidate.provider] ?? 0, candidate.startToken.address, candidate.amountIn, 0n, candidate.steps);
+      const from = chainMode(config, candidate.chain) === 'direct_eoa' ? signer.address : await getSmartAccountAddress(rpcUrl, signer.address);
       await rpc(rpcUrl, 'eth_call', [{ from, to: executor, data }, 'latest']);
       stages.push({ name: 'deployed_call', ok: true });
     } catch (err) {
@@ -67,7 +66,7 @@ export async function dryRun({ candidate, config, signer }) {
   }
 
   const atomic = stages.find(s => s.name === 'atomic_sim');
-  const verified = !!(atomic?.ok && atomic.profitable && atomic.netUsd >= config.min_profit_usd);
+  const verified = !!(atomic?.ok && atomic.profitable && atomic.netUsd > 0);
   return {
     ok: verified,
     verified,

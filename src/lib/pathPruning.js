@@ -1,15 +1,13 @@
-// Tracks route-level profitability across scan cycles and prunes paths that are
-// consistently unprofitable, so the scanner spends its quote budget on routes
-// that actually circulate. Session-scoped with a 5-minute cooldown so pruned
-// routes are re-tested when market conditions change.
-
-const HISTORY_LIMIT = 8;
-const PRUNE_THRESHOLD = -0.005;
-const COOLDOWN_MS = 5 * 60 * 1000;
+// Route pruning is limited to routes that are actually unprofitable. There is no
+// spread floor, no profit threshold and no permanent drop: a route that has settled at
+// a negative net repeatedly is skipped for a short cooldown, then re-tested, because the
+// only thing that may remove a route is a measured loss.
+const HISTORY_LIMIT = 6;
+const COOLDOWN_MS = 60 * 1000;
 const store = {};
 
 export function routeKey(candidate) {
-  return `${candidate.chain}:${candidate.tokenPath.join('>')}`;
+  return `${candidate.chain}:${(candidate.tokenPath || []).join('>')}`;
 }
 
 export function observe(candidate) {
@@ -17,9 +15,11 @@ export function observe(candidate) {
   const s = store[k] || { count: 0, sumNet: 0, lastSeen: 0, pruned: false };
   if (s.pruned && Date.now() - s.lastSeen > COOLDOWN_MS) { s.pruned = false; s.count = 0; s.sumNet = 0; }
   s.count++;
-  s.sumNet += candidate.netUsd || 0;
+  s.sumNet += Number(candidate.netUsd) || 0;
   s.lastSeen = Date.now();
-  s.pruned = s.count >= HISTORY_LIMIT && s.sumNet / s.count < PRUNE_THRESHOLD;
+  // Strictly non-positive average net, measured over enough observations. A route with
+  // any positive net is never pruned, however small that net is.
+  s.pruned = s.count >= HISTORY_LIMIT && s.sumNet <= 0;
   store[k] = s;
   return s.pruned;
 }

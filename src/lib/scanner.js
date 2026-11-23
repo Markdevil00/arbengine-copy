@@ -1,42 +1,69 @@
 // Per-chain zero-capital cycle scan:
 // live gas → on-chain prices → near-marginal quotes on every pool ($10 probe) → best directed
 // edge per token pair → enumerate simple cycles (2..maxHops) starting at flash-loanable tokens.
-// AMM output is concave in trade size, so a loop whose marginal circulation (Σ log-rate) sits
-// below the flash-fee break-even cannot profit at ANY size. Those loops are reported as
-// near-misses (spread + gap in bps) and never simulated; only loops above break-even get the
-// exact chained size sweep (micro sizes first, then refine around the optimum).
+//
+// Detection runs on the settlement plane: a loop above the flash-fee break-even is observed
+// every poll, and only a divergence that survives several independent polls (new blocks,
+// minimum wall-clock window, retained spread) is sized and made executable. The trade stays
+// atomic; the confirmation window is what removes the losing same-block race on mobile RPC.
 import { buildEdges, bestEdges, enumerateCycles, circulation } from './graph';
 import { probePrices, usdToBaseUnits } from './pricing';
 import { quoteMany, edgeKey } from './quotes';
 import { getGasContext } from './gas';
 import { getFlashTerms, maxBorrowable } from './flashLoan';
-import { simulateBatch, priceResult, classify, isSponsored } from './simulate';
+import { simulateBatch, priceResult, classify } from './simulate';
 import { CHAINS } from './chainConfig';
 import { shouldSkipRoute, observe } from './pathPruning';
 import { getRouteHints, routeHintKey, warmStartSizes, learnRoute } from './optimizer';
 import { getMergedTokens } from './tokenProvisioning';
+import { observeRoute, attachNet, planeRank, planeSummary, optionsFor } from './settlementPlane';
+import { baseToUsd, unitsToNumber, formatUsd } from './precise';
 
 // Price probes are the most expensive part of a cycle (two quote sweeps over every
 // edge). Prices only change per block, so a faster scan interval re-probes the same
-// state. Cache per chain keyed by block + edge count and reuse it.
+// state. Cache per chain keyed by block + edge count, with a hard age ceiling and a
+// bounded number of chains so a stalled node cannot turn every cycle into a full sweep.
 const priceCache = new Map();
+const PRICE_CACHE_MS = 60000;
+const STALE_BLOCK_CACHE_MS = 15000;
+const MAX_PRICE_CHAINS = 12;
 
 const PROBE_USD = 10;
-const GRID_USD = [1, 2.5, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000, 250000, 500000, 1000000];
 const NEAR_MISS_PER_CHAIN = 5;
 
 const loopKey = (route) => route.map(edgeKey).sort().join('|');
 const between = (lo, hi, n) => Array.from({ length: n }, (_, i) => lo * Math.pow(hi / lo, (i + 1) / (n + 1)));
 const tokenPathOf = (route) => [route[0].tokenIn.symbol, ...route.map(e => e.tokenOut.symbol)];
 const dexPathOf = (route) => route.map(e => `${e.dexName}${e.stable ? '(stable)' : ''}`).join(' → ');
-const toBps = (circ) => (Math.exp(circ) - 1) * 10000;
-// A→B→A through the same pool pays its fee twice and can never profit.
+const toBps = (circ) => Math.round((Math.exp(circ) - 1) * 10000);
 const samePoolRoundTrip = (r) => r.length === 2 && r[0].dexId === r[1].dexId && r[0].fee === r[1].fee && !!r[0].stable === !!r[1].stable;
+
+// A geometric grid from $1 to the real borrowable ceiling. No fixed maximum and no
+// config ceiling: the sweep follows liquidity, and the refine pass finds the peak.
+function sizeGrid(capUsd) {
+  if (!(capUsd > 0)) return [];
+  const min = 1;
+  if (capUsd <= min) return [capUsd];
+  const n = 14;
+  const ratio = Math.pow(capUsd / min, 1 / (n - 1));
+  const sizes = Array.from({ length: n }, (_, i) => Number((min * Math.pow(ratio, i)).toFixed(2)));
+  const unique = [...new Set(sizes)].filter(s => s > 0 && s <= capUsd);
+  if (unique[unique.length - 1] < capUsd) unique.push(Number(capUsd.toFixed(2)));
+  return unique;
+}
+
+function cachePrices(chain, block, edges, prices) {
+  if (priceCache.size >= MAX_PRICE_CHAINS && !priceCache.has(chain)) {
+    const oldest = [...priceCache.entries()].sort(([, a], [, b]) => a.at - b.at)[0];
+    if (oldest) priceCache.delete(oldest[0]);
+  }
+  priceCache.set(chain, { block, edges, prices, at: Date.now() });
+}
 
 async function sweep(rpcUrl, plans, ctxFor) {
   const jobs = [];
   plans.forEach((p, pi) => p.sizes.forEach((sizeUsd, si) => jobs.push({
-    pi, si, route: p.route, amountIn: usdToBaseUnits(sizeUsd, p.price, p.start.decimals),
+    pi, si, route: p.route, amountIn: usdToBaseUnits(sizeUsd, { priceUnits: p.priceUnits }, p.start.decimals),
   })));
   const raws = await simulateBatch(rpcUrl, jobs);
   const results = plans.map(() => []);
@@ -47,29 +74,32 @@ async function sweep(rpcUrl, plans, ctxFor) {
   return results;
 }
 
-const bestOf = (list) => list.reduce((a, b) => (b.netUsd > a.netUsd ? b : a));
+const bestOf = (list) => list.reduce((a, b) => (BigInt(b.netUsdUnits) > BigInt(a.netUsdUnits) ? b : a));
 
-export async function scanChain(chain, config, log) {
+export async function scanChain(chain, config, log, options = {}) {
   const cc = CHAINS[chain];
   const rpcUrl = config.rpc_urls[chain];
   if (!rpcUrl) return { chain, connected: false, reason: 'no rpc url' };
+  const usePlane = options.plane !== false;
   const t0 = Date.now();
   try {
     const gasCtx = await getGasContext(rpcUrl, chain);
     const extraTokens = getMergedTokens(chain, config).filter(t => !CHAINS[chain].tokens[t.symbol]);
     const allEdges = buildEdges(chain, config.dexes_enabled, config.token_whitelist, config.token_blacklist, extraTokens);
-    // Reuse only inside the same block AND for a bounded age: a node that reports
-    // block 0, or a chain whose head has not advanced, would otherwise serve
-    // arbitrarily stale USD conversions into every size calculation.
-    const cachedPrices = priceCache.get(chain);
-    const pricesFresh = cachedPrices
-      && cachedPrices.block === gasCtx.blockNumber
-      && cachedPrices.edges === allEdges.length
-      && Date.now() - cachedPrices.at < 15000;
-    const prices = pricesFresh ? cachedPrices.prices : await probePrices(rpcUrl, chain, allEdges);
-    priceCache.set(chain, { block: gasCtx.blockNumber, edges: allEdges.length, prices, at: Date.now() });
+
+    const cached = priceCache.get(chain);
+    const age = cached ? Date.now() - cached.at : Infinity;
+    const sameBlock = cached && cached.block === gasCtx.blockNumber && cached.block > 0;
+    const fresh = cached
+      && cached.edges === allEdges.length
+      && ((sameBlock && age < PRICE_CACHE_MS) || (!sameBlock && age < STALE_BLOCK_CACHE_MS));
+    const prices = fresh ? cached.prices : await probePrices(rpcUrl, chain, allEdges);
+    if (!fresh) cachePrices(chain, gasCtx.blockNumber, allEdges.length, prices);
+
     const priceOf = (t) => prices[t.address.toLowerCase()];
-    const nativeUsd = prices[cc.wrappedNative.toLowerCase()]?.usd || 0;
+    const nativePrice = priceOf(cc.wrappedNative) || { usd: 0, priceUnits: 0n };
+    const nativeUsd = nativePrice.usd || 0;
+    const nativePriceUnits = nativePrice.priceUnits || 0n;
     const edges = allEdges.filter(e => priceOf(e.tokenIn) && priceOf(e.tokenOut));
     const startTokens = Object.values(cc.tokens).filter(priceOf);
 
@@ -88,7 +118,6 @@ export async function scanChain(chain, config, log) {
       })
       .filter(x => Number.isFinite(x.circ))
       .sort((a, b) => {
-        // Promoted routes jump to the front; demoted routes sink to the back.
         const pa = a.hint?.priority || 0, pb = b.hint?.priority || 0;
         if (pa !== pb) return pb - pa;
         return b.circ - a.circ;
@@ -96,36 +125,53 @@ export async function scanChain(chain, config, log) {
 
     const feeBps = Number(flashTerms[config.flash_loan_provider]?.feeBps ?? 0);
     const breakEven = Math.log(1 + feeBps / 10000);
+    const aboveBreakEven = scored.filter(x => x.circ > breakEven);
     const nearMisses = scored.slice(0, NEAR_MISS_PER_CHAIN).map(x => ({
       chain, hops: x.route.length, tokenPath: tokenPathOf(x.route), dexPath: dexPathOf(x.route),
       spreadBps: toBps(x.circ), gapBps: feeBps - toBps(x.circ), block: gasCtx.blockNumber,
+      status: x.circ > breakEven ? 'above_break_even' : 'below_break_even',
     }));
 
-    // Only loops above break-even are worth simulating — sorted by priority + spread, capped by budget.
-    const seen = new Set();
     const plans = [];
-    for (const { route, circ, hint } of scored) {
-      // Promoted routes sort ahead of the spread ranking. A promoted loop that has
-      // drifted below break-even must not terminate the walk — it would starve every
-      // profitable route queued behind it and the cycle would simulate nothing.
-      if (plans.length >= config.sim_candidates_per_chain) break;
-      if (circ <= breakEven) continue;
+    const warming = [];
+    const seen = new Set();
+    for (const { route, circ, hint } of aboveBreakEven) {
       const start = route[0].tokenIn;
       const price = priceOf(start);
-      const borrowUsd = (Number(maxBorrowable(flashTerms, start.address)) / 10 ** start.decimals) * price.usd;
+      const priceUnits = price.priceUnits || 0n;
+      const borrowUsd = unitsToNumber(baseToUsd(maxBorrowable(flashTerms, start.address), start.decimals, priceUnits));
       const k = loopKey(route);
-      if (borrowUsd < GRID_USD[0] || seen.has(k)) continue;
+      if (borrowUsd < 1 || seen.has(k)) continue;
       seen.add(k);
-      const capUsd = Math.min(config.max_trade_size_usd, borrowUsd * 0.95);
-      // Warm-start: if we know this route's optimal size, sweep a narrow window around it
-      // instead of the full $1→$1M grid. Falls back to full grid for unknown routes.
+      const spreadBps = toBps(circ);
+      const hintKey = routeHintKey(chain, route);
+      const state = usePlane
+        ? observeRoute({ chain, key: k, block: gasCtx.blockNumber, spreadBps }, config)
+        : { armed: true, status: 'armed', streak: 1, pollsRemaining: 0, score: 1, retentionBps: 10000, windowMs: 0 };
+      if (!state.armed) {
+        warming.push({
+          chain, route, id: `${chain}:warming:${k}`, status: 'warming',
+          tokenPath: tokenPathOf(route), dexPath: dexPathOf(route), hops: route.length,
+          startToken: start, startUsd: price.usd, startPriceUnits: priceUnits.toString(),
+          netUsd: 0, netUsdUnits: '0', netUsdExact: '0', grossUsd: 0, flashFeeUsd: 0, gasUsd: 0,
+          sizeUsd: 0, circulation: circ, spreadBps, block: gasCtx.blockNumber,
+          pollsRemaining: state.pollsRemaining, persistenceScore: state.score,
+          retentionBps: state.retentionBps, windowMs: state.windowMs, planeStatus: state.status,
+          sizesTested: 0, warming: true,
+        });
+        continue;
+      }
+      const capUsd = borrowUsd * 0.95;
       const warm = warmStartSizes(hint?.optimalSizeUsd, capUsd);
-      const sizes = warm || [...GRID_USD.filter(s => s < capUsd), capUsd];
-      plans.push({ route, start, price, circ, sizes, hintKey: routeHintKey(chain, route), warm: !!warm });
+      const sizes = warm || sizeGrid(capUsd);
+      if (!sizes.length) continue;
+      plans.push({ route, start, price, priceUnits, circ, sizes, hintKey, warm: !!warm, plane: state });
     }
 
-    const sponsored = isSponsored(chain, config);
-    const ctxFor = (p) => ({ start: p.start, startUsd: p.price.usd, nativeUsd, flashTerms, gasCtx, config, sponsored });
+    const ctxFor = (p) => ({
+      start: p.start, startUsd: p.price.usd, startPriceUnits: p.priceUnits,
+      nativeUsd, nativePriceUnits, flashTerms, gasCtx, config, sponsored: true,
+    });
     const candidates = [];
     if (plans.length) {
       const pass1 = await sweep(rpcUrl, plans, ctxFor);
@@ -141,32 +187,49 @@ export async function scanChain(chain, config, log) {
         const all = [...pass1[i], ...pass2[i]];
         if (!all.length) return;
         const b = bestOf(all);
+        const k = loopKey(p.route);
+        if (usePlane) attachNet(chain, k, b.netUsdUnits, b.sizeUsd);
+        const status = classify(b.netUsdUnits);
         candidates.push({
           ...b,
           id: `${chain}:${p.route.map(e => `${e.tokenIn.symbol}>${e.dexId}${e.fee || ''}${e.stable ? 's' : ''}`).join('|')}`,
-          chain, route: p.route, startToken: p.start, startUsd: p.price.usd, nativeUsd,
+          chain, route: p.route, startToken: p.start, startUsd: p.price.usd,
+          startPriceUnits: p.priceUnits.toString(), nativeUsd,
           tokenPath: tokenPathOf(p.route), dexPath: dexPathOf(p.route), hops: p.route.length,
-          status: classify(b.netUsd, b.grossUsd, b.gasUsd, config),
-          circulation: p.circ, spreadPct: toBps(p.circ) / 100,
+          status, circulation: p.circ, spreadPct: toBps(p.circ) / 100, spreadBps: toBps(p.circ),
           block: gasCtx.blockNumber, sizesTested: all.length, warmStarted: p.warm,
+          planeStatus: 'armed', persistenceScore: p.plane?.score || 0,
+          confirmationLagMs: p.plane?.confirmationLagMs ?? null,
+          retentionBps: p.plane?.retentionBps || 0,
         });
-        // Feed realized net + optimal size back to the optimizer.
         learnRoute(chain, p.hintKey, b.netUsd, b.sizeUsd);
       });
-      candidates.sort((a, b) => b.netUsd - a.netUsd);
+      candidates.sort((a, b) => {
+        const pa = planeRank({ armed: a.planeStatus === 'armed', score: a.persistenceScore || 0 });
+        const pb = planeRank({ armed: b.planeStatus === 'armed', score: b.persistenceScore || 0 });
+        if (pa !== pb) return pb - pa;
+        return Number(BigInt(b.netUsdUnits) - BigInt(a.netUsdUnits));
+      });
       for (const c of candidates) observe(c);
     }
 
+    const allCandidates = [...candidates, ...warming];
     const symPrices = {};
     for (const v of Object.values(prices)) symPrices[v.token.symbol] = v.usd;
     const top = nearMisses[0];
-    const realizedProfitUsd = candidates.reduce((s, c) => s + Math.max(0, c.netUsd), 0);
-    const warmCount = candidates.filter(c => c.warmStarted).length;
-    log('scan', `${chain}: block ${gasCtx.blockNumber}, ${Object.keys(quotes).length} live pools, ${scored.length} loops, ${plans.length} above break-even${warmCount ? ` (${warmCount} warm-started)` : ''}${top ? `, tightest ${top.spreadBps.toFixed(1)} bps` : ''}${sponsored ? ' (gas sponsored)' : ''}`);
+    const realizedUnits = candidates.reduce((s, c) => s + (BigInt(c.netUsdUnits) > 0n ? BigInt(c.netUsdUnits) : 0n), 0n);
+    const plane = planeSummary();
+    log('scan', `${chain}: block ${gasCtx.blockNumber}, ${Object.keys(quotes).length} live pools, ${aboveBreakEven.length} above break-even, ${candidates.length} armed/sized, ${warming.length} warming${top ? `, tightest ${top.spreadBps} bps` : ''} · plane ${plane.armed} armed / ${plane.warming} warming`);
     return {
       chain, connected: true, block: gasCtx.blockNumber, gasCtx, livePools: Object.keys(quotes).length,
-      cycles: scored.length, candidates, nearMisses, bestSpreadBps: top?.spreadBps ?? null,
-      realizedProfitUsd, prices: symPrices, nativeUsd, durationMs: Date.now() - t0,
+      cycles: scored.length, candidates: allCandidates, nearMisses,
+      bestSpreadBps: top?.spreadBps ?? null,
+      realizedProfitUsd: unitsToNumber(realizedUnits),
+      realizedProfitUnits: realizedUnits.toString(),
+      realizedProfitExact: formatUsd(realizedUnits, 12),
+      prices: symPrices, nativeUsd, nativePriceUnits: nativePriceUnits.toString(),
+      plane: { ...plane, options: optionsFor(config) },
+      durationMs: Date.now() - t0,
       edges: edges.filter(e => quotes[edgeKey(e)]), quotes,
     };
   } catch (err) {

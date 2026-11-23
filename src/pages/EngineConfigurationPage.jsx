@@ -3,7 +3,6 @@ import { Settings as SettingsIcon } from 'lucide-react';
 import { useConfig } from '@/hooks/useConfig';
 import { useToast } from '@/components/ui/use-toast';
 import EngineSettings from '@/components/arb/EngineSettings';
-import ProfitGuardrails from '@/components/arb/ProfitGuardrails';
 import ConfigSaveStatus from '@/components/arb/ConfigSaveStatus';
 
 export default function EngineConfigurationPage() {
@@ -21,7 +20,6 @@ export default function EngineConfigurationPage() {
         <SettingsIcon className="w-5 h-5 text-muted-foreground" />
         <h2 className="text-lg font-semibold">Engine Configuration</h2>
       </div>
-      {config && <ProfitGuardrails config={config} onSave={handleSave} />}
       <ConfigSaveStatus error={error} saving={saving} onRetry={handleSave} />
       {config && <EngineSettings config={config} onSave={handleSave} isSaving={saving} />}
     </div>

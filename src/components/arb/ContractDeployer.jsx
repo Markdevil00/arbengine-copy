@@ -7,7 +7,7 @@ import { getExplorerAddressUrl } from '@/lib/chainConfig';
 import { compileContract, deployExecutor } from '@/lib/deploy';
 import { ARTIFACT_BYTECODE_HASH } from '@/lib/contracts/artifact';
 import { policyConfirmed } from '@/lib/cdpPolicy';
-import { executesOnChain, paymasterUrl } from '@/lib/chainExecution';
+import { executesOnChain, paymasterUrl, chainMode } from '@/lib/chainExecution';
 import { CREATE2_PROXY } from '@/lib/paymaster';
 
 const short = (a) => a ? `${a.slice(0, 6)}…${a.slice(-4)}` : '—';
@@ -91,8 +91,8 @@ export default function ContractDeployer({ config, signer, onSave, addLog }) {
     const issues = [];
     if (!signer) issues.push('unlock signer');
     if (!config?.rpc_urls?.[chain]) issues.push('set RPC URL');
-    if (!paymasterUrl(config, chain)) issues.push('set paymaster URL');
-    if (!config?.cdp_allowlist_confirmations?.[chain]) issues.push('confirm paymaster allowlist');
+    if (chainMode(config, chain) !== 'direct_eoa' && !paymasterUrl(config, chain)) issues.push('set paymaster URL or use direct EOA');
+    if (chainMode(config, chain) !== 'direct_eoa' && !config?.cdp_allowlist_confirmations?.[chain]) issues.push('confirm paymaster allowlist');
     return issues;
   };
 

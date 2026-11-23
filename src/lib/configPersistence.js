@@ -5,7 +5,7 @@ import { audit } from '@/lib/auditLog';
 
 const memory = new Map();
 const queues = new Map();
-export const CONFIG_MAPS = ['rpc_urls', 'ws_rpc_urls', 'executor_contracts', 'cdp_paymaster_urls', 'custom_tokens', 'cdp_allowlist_confirmations', 'chain_execution_modes'];
+export const CONFIG_MAPS = ['rpc_urls', 'ws_rpc_urls', 'executor_contracts', 'executor_launch_registry', 'cdp_paymaster_urls', 'custom_tokens', 'cdp_allowlist_confirmations', 'chain_execution_modes'];
 export const configStorageKey = (userId) => `arb:settings:v2:${appParams.appId}:${userId}`;
 export const mergeConfig = (base = {}, patch = {}) => {
   const merged = { ...base, ...patch };
@@ -76,7 +76,7 @@ export function persistUserConfig(userId, patch = {}) {
       const current = await ownedConfig(userId);
       const merged = sanitizeConfig(mergeConfig(mergeConfig(DEFAULT_CONFIG, current || snapshot.config), snapshot.pending));
       const fields = [...new Set([...Object.keys(snapshot.pending), 'cdp_paymaster_url', 'cdp_paymaster_urls', 'cdp_allowlist_confirmations'])];
-      const data = Object.fromEntries(fields.filter(k => !['id', 'created_date', 'updated_date', 'created_by_id', 'created_by'].includes(k)).map(k => [k, merged[k]]));
+      const data = Object.fromEntries(fields.filter(k => !['id', 'created_date', 'updated_date', 'created_by_id', 'created_by'].includes(k) && merged[k] !== undefined).map(k => [k, merged[k]]));
       const { id, created_date, updated_date, created_by_id, created_by, ...initial } = merged;
       const saved = current ? await base44.entities.ArbitrageConfig.update(current.id, data) : await base44.entities.ArbitrageConfig.create(initial);
       const latest = readConfigCache(userId);

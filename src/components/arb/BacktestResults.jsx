@@ -1,6 +1,6 @@
 import React from 'react';
 import { Badge } from '@/components/ui/badge';
-import { TrendingUp, TrendingDown, Target, Clock, Zap, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { TrendingUp, TrendingDown, Target, Clock, Zap, CheckCircle2 } from 'lucide-react';
 import BacktestChart from './BacktestChart';
 
 const StatCard = ({ icon: Icon, label, value, sub, accent }) => (
@@ -36,14 +36,14 @@ export default function BacktestResults({ result, running, progress }) {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <StatCard icon={TrendingUp} label="Total net profit" value={`$${summary.totalNetUsd.toFixed(4)}`} accent="text-emerald-500" sub={`${summary.profitableCount} profitable windows`} />
         <StatCard icon={Target} label="Hit rate" value={`${summary.hitRate.toFixed(1)}%`} sub={`${summary.profitableCount}/${summary.validSamples} samples`} />
-        <StatCard icon={Zap} label="Exec rate" value={`${summary.execRate.toFixed(1)}%`} accent="text-cyan-500" sub={`${summary.executableCount} above threshold`} />
+        <StatCard icon={Zap} label="Exec rate" value={`${summary.execRate.toFixed(1)}%`} accent="text-cyan-500" sub={`${summary.executableCount} with positive net`} />
         <StatCard icon={TrendingDown} label="Max profit" value={`$${summary.maxNetUsd.toFixed(4)}`} accent="text-emerald-500" sub={`avg $${summary.avgNetUsd.toFixed(4)}`} />
       </div>
 
       {/* Profit chart */}
       <div className="p-4 rounded-lg bg-card border">
         <h3 className="text-sm font-semibold mb-3">Net profit over time (last {Math.round((summary.latestTs ? (Date.now() / 1000 - summary.latestTs) / 3600 : 0) + (samples[0] && samples[samples.length - 1] ? (samples[samples.length - 1].timestamp - samples[0].timestamp) / 3600 : 0)) || 24}h)</h3>
-        <BacktestChart samples={samples} threshold={summary.currentThreshold} />
+        <BacktestChart samples={samples} />
       </div>
 
       {/* Engine detection accuracy */}
@@ -58,7 +58,7 @@ export default function BacktestResults({ result, running, progress }) {
             <div className="text-lg font-bold text-emerald-500">{summary.caughtByEngine}</div>
           </div>
           <div>
-            <div className="text-[10px] text-muted-foreground">Missed (below threshold)</div>
+            <div className="text-[10px] text-muted-foreground">Missed profitable windows</div>
             <div className="text-lg font-bold text-rose-500">{summary.missedByEngine}</div>
           </div>
           <div>
@@ -66,19 +66,11 @@ export default function BacktestResults({ result, running, progress }) {
             <div className="text-lg font-bold">{summary.detectionRate.toFixed(1)}%</div>
           </div>
           <div>
-            <div className="text-[10px] text-muted-foreground">Recommended threshold</div>
-            <div className="text-lg font-bold text-amber-500">${summary.bestThreshold.toFixed(2)}</div>
+            <div className="text-[10px] text-muted-foreground">Profit floor</div>
+            <div className="text-lg font-bold text-amber-500">$0.00</div>
           </div>
         </div>
-        {summary.missedByEngine > 0 && (
-          <div className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30">
-            <AlertTriangle className="w-4 h-4 text-amber-500 flex-shrink-0 mt-0.5" />
-            <p className="text-xs text-amber-200">
-              Current threshold (${summary.currentThreshold.toFixed(2)}) misses {summary.missedByEngine} profitable windows.
-              Lowering to ${summary.bestThreshold.toFixed(2)} would capture more micro-gaps without sacrificing much per-trade profit.
-            </p>
-          </div>
-        )}
+        <p className="text-[11px] text-muted-foreground">No profit floor: every window with a positive exact net is executable.</p>
       </div>
 
       {/* Status breakdown */}
@@ -86,8 +78,6 @@ export default function BacktestResults({ result, running, progress }) {
         <h3 className="text-sm font-semibold mb-3">Sample breakdown</h3>
         <div className="flex gap-2 flex-wrap">
           <Badge variant="outline" className="text-[10px] gap-1"><CheckCircle2 className="w-3 h-3 text-emerald-500" />Executable: {summary.executableCount}</Badge>
-          <Badge variant="outline" className="text-[10px] gap-1"><TrendingUp className="w-3 h-3 text-cyan-500" />Below threshold: {summary.belowThresholdCount}</Badge>
-          <Badge variant="outline" className="text-[10px] gap-1"><TrendingDown className="w-3 h-3 text-amber-500" />Gas-bound: {summary.gasBoundCount}</Badge>
           <Badge variant="outline" className="text-[10px] gap-1">Unprofitable: {summary.unprofitableCount}</Badge>
         </div>
       </div>

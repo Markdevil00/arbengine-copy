@@ -59,10 +59,12 @@ export default function EngineSettings({ config, onSave, isSaving }) {
 
   const resetTunables = () => setLocal(prev => ({
     ...prev,
-    min_profit_usd: DEFAULT_CONFIG.min_profit_usd, max_hops: DEFAULT_CONFIG.max_hops,
-    max_gas_cost_usd: DEFAULT_CONFIG.max_gas_cost_usd, slippage_tolerance_bps: DEFAULT_CONFIG.slippage_tolerance_bps,
-    scan_interval_ms: DEFAULT_CONFIG.scan_interval_ms, max_trade_size_usd: DEFAULT_CONFIG.max_trade_size_usd,
-    gas_multiplier: DEFAULT_CONFIG.gas_multiplier, sim_candidates_per_chain: DEFAULT_CONFIG.sim_candidates_per_chain,
+    max_hops: DEFAULT_CONFIG.max_hops, slippage_tolerance_bps: DEFAULT_CONFIG.slippage_tolerance_bps,
+    scan_interval_ms: DEFAULT_CONFIG.scan_interval_ms,
+    gas_multiplier: DEFAULT_CONFIG.gas_multiplier,
+    persistence_polls: DEFAULT_CONFIG.persistence_polls,
+    persistence_window_ms: DEFAULT_CONFIG.persistence_window_ms,
+    persistence_retention_bps: DEFAULT_CONFIG.persistence_retention_bps,
     flash_loan_provider: DEFAULT_CONFIG.flash_loan_provider, auto_execute: DEFAULT_CONFIG.auto_execute,
     dry_run_mode: DEFAULT_CONFIG.dry_run_mode, dexes_enabled: DEFAULT_CONFIG.dexes_enabled,
     profit_destination_wallet: prev.profit_destination_wallet,
@@ -118,14 +120,13 @@ export default function EngineSettings({ config, onSave, isSaving }) {
       <section className="p-4 rounded-lg border bg-card space-y-3">
         <h3 className="text-sm font-semibold">Execution & risk</h3>
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          <NumberSetting label="Min profit / trade" value={local.min_profit_usd} onChange={v => set('min_profit_usd', v)} limits="min_profit_usd" />
-          <NumberSetting label="Max gas cost / trade" value={local.max_gas_cost_usd} onChange={v => set('max_gas_cost_usd', v)} limits="max_gas_cost_usd" />
           <NumberSetting label="Max hops" value={local.max_hops} onChange={v => set('max_hops', v)} limits="max_hops" />
-          <NumberSetting label="Max trade size (USD)" value={local.max_trade_size_usd} onChange={v => set('max_trade_size_usd', v)} limits="max_trade_size_usd" />
           <NumberSetting label="Slippage (bps)" value={local.slippage_tolerance_bps} onChange={v => set('slippage_tolerance_bps', v)} limits="slippage_tolerance_bps" />
           <NumberSetting label="Gas multiplier" value={local.gas_multiplier} onChange={v => set('gas_multiplier', v)} limits="gas_multiplier" />
           <NumberSetting label="Scan interval (ms)" value={local.scan_interval_ms} onChange={v => set('scan_interval_ms', v)} limits="scan_interval_ms" />
-          <NumberSetting label="Candidates / chain" value={local.sim_candidates_per_chain} onChange={v => set('sim_candidates_per_chain', v)} limits="sim_candidates_per_chain" />
+          <NumberSetting label="Confirmation polls" value={local.persistence_polls} onChange={v => set('persistence_polls', v)} limits="persistence_polls" />
+          <NumberSetting label="Confirmation window (ms)" value={local.persistence_window_ms} onChange={v => set('persistence_window_ms', v)} limits="persistence_window_ms" />
+          <NumberSetting label="Spread retention (bps)" value={local.persistence_retention_bps} onChange={v => set('persistence_retention_bps', v)} limits="persistence_retention_bps" />
           <div className="space-y-1">
             <Label className="text-xs">Flash-loan provider</Label>
             <Select value={local.flash_loan_provider} onValueChange={v => set('flash_loan_provider', v)}>

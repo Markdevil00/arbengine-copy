@@ -24,12 +24,18 @@ export default function CandidateTable({ candidates, onDryRun, onExecute, execut
               <Badge variant="outline" className={`text-[10px] ${STATUS_COLORS[c.status] || ''}`}>{c.status.replace('_', ' ')}</Badge>
               {drVer && <Badge className="text-[10px] bg-emerald-100 text-emerald-700"><CheckCircle2 className="w-3 h-3 mr-0.5" />verified +${dr.netUsd.toFixed(4)}</Badge>}
               {drBad && <Badge variant="outline" className="text-[10px] bg-rose-100 text-rose-700"><XCircle className="w-3 h-3 mr-0.5" />{dr.stages.find(s => !s.ok && !s.skipped)?.reason || 'reverts'}</Badge>}
-              <span className="text-[10px] text-muted-foreground">{c.hops} hops · ${c.sizeUsd.toFixed(0)} · {c.provider} · blk {c.block}</span>
+              <span className="text-[10px] text-muted-foreground">
+                {c.status === 'warming'
+                  ? `${c.hops} hops · ${c.spreadBps} bps · ${c.pollsRemaining} poll${c.pollsRemaining === 1 ? '' : 's'} to confirm · blk ${c.block}`
+                  : `${c.hops} hops · $${(c.sizeUsd || 0).toFixed(0)} · ${c.provider || '—'} · blk ${c.block}`}
+              </span>
               <div className="flex-1" />
-              <span className="text-xs font-mono">{money(c.netUsd)}</span>
-              <Button size="sm" variant="outline" onClick={() => onDryRun(c)} disabled={executing}>
-                <FlaskConical className="w-3.5 h-3.5" /> Dry run
-              </Button>
+              <span className="text-xs font-mono">{c.status === 'warming' ? 'confirming' : money(c.netUsd)}</span>
+              {c.status !== 'warming' && (
+                <Button size="sm" variant="outline" onClick={() => onDryRun(c)} disabled={executing}>
+                  <FlaskConical className="w-3.5 h-3.5" /> Dry run
+                </Button>
+              )}
               {c.status === 'executable' && (
                 <Button size="sm" onClick={() => onExecute(c)} disabled={executing}>
                   <Play className="w-3.5 h-3.5" /> Execute

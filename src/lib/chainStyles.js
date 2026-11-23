@@ -21,7 +21,6 @@ export const CHAIN_DOT = {
 
 export const STATUS_COLORS = {
   executable: 'bg-emerald-100 text-emerald-700 border-emerald-200',
-  below_threshold: 'bg-amber-100 text-amber-700 border-amber-200',
-  gas_bound: 'bg-sky-100 text-sky-700 border-sky-200',
+  warming: 'bg-amber-100 text-amber-700 border-amber-200',
   unprofitable: 'bg-rose-100 text-rose-700 border-rose-200',
 };

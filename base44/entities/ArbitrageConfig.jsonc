@@ -20,23 +20,11 @@
         ]
       }
     },
-    "min_profit_usd": {
-      "type": "number",
-      "default": 0.05,
-      "minimum": 0.001,
-      "maximum": 50
-    },
     "max_hops": {
       "type": "number",
       "default": 4,
       "minimum": 2,
       "maximum": 4
-    },
-    "max_gas_cost_usd": {
-      "type": "number",
-      "default": 2,
-      "minimum": 0.01,
-      "maximum": 25
     },
     "slippage_tolerance_bps": {
       "type": "number",
@@ -58,23 +46,32 @@
       "minimum": 2000,
       "maximum": 60000
     },
-    "max_trade_size_usd": {
-      "type": "number",
-      "default": 250000,
-      "minimum": 10,
-      "maximum": 1000000
-    },
     "gas_multiplier": {
       "type": "number",
       "default": 1.15,
       "minimum": 1,
       "maximum": 3
     },
-    "sim_candidates_per_chain": {
+    "persistence_polls": {
       "type": "number",
-      "default": 12,
+      "default": 3,
       "minimum": 1,
-      "maximum": 20
+      "maximum": 10,
+      "description": "Independent polls a divergence must survive before a route is sized and executable."
+    },
+    "persistence_window_ms": {
+      "type": "number",
+      "default": 6000,
+      "minimum": 0,
+      "maximum": 60000,
+      "description": "Minimum wall-clock confirmation window on the settlement plane."
+    },
+    "persistence_retention_bps": {
+      "type": "number",
+      "default": 6000,
+      "minimum": 1000,
+      "maximum": 10000,
+      "description": "Share of the opening spread that must survive each poll."
     },
     "dexes_enabled": {
       "type": "array",
@@ -198,7 +195,11 @@
           "type": "string"
         }
       },
-      "description": "Deployed ArbExecutor contract address per chain."
+      "description": "Launched ArbExecutor address per chain."
+    },
+    "executor_launch_registry": {
+      "type": "object",
+      "description": "Per-chain launch report: factory, salt, predicted address, owner, operator, tx hash, status and timestamp."
     },
     "executor_abi": {
       "type": "string",
@@ -212,7 +213,7 @@
           "enum": [
             "scan_only",
             "cdp_paymaster",
-            "bridged",
+            "direct_eoa",
             "custom_paymaster"
           ]
         },
@@ -221,7 +222,7 @@
           "enum": [
             "scan_only",
             "cdp_paymaster",
-            "bridged",
+            "direct_eoa",
             "custom_paymaster"
           ]
         },
@@ -230,7 +231,7 @@
           "enum": [
             "scan_only",
             "cdp_paymaster",
-            "bridged",
+            "direct_eoa",
             "custom_paymaster"
           ]
         },
@@ -239,7 +240,7 @@
           "enum": [
             "scan_only",
             "cdp_paymaster",
-            "bridged",
+            "direct_eoa",
             "custom_paymaster"
           ]
         },
@@ -248,7 +249,7 @@
           "enum": [
             "scan_only",
             "cdp_paymaster",
-            "bridged",
+            "direct_eoa",
             "custom_paymaster"
           ]
         },
@@ -257,7 +258,7 @@
           "enum": [
             "scan_only",
             "cdp_paymaster",
-            "bridged",
+            "direct_eoa",
             "custom_paymaster"
           ]
         },
@@ -266,12 +267,12 @@
           "enum": [
             "scan_only",
             "cdp_paymaster",
-            "bridged",
+            "direct_eoa",
             "custom_paymaster"
           ]
         }
       },
-      "description": "Per-chain execution mode. scan_only quotes but never submits; bridged consolidates remote profit on the Base smart account."
+      "description": "Per-chain execution mode. direct_eoa pays that chain's gas from the unlocked signer; profit always stays with the executor's receiver."
     },
     "cdp_project_id": {
       "type": "string",
@@ -310,7 +311,7 @@
           "type": "string"
         }
       },
-      "description": "Paymaster/bundler endpoint per chain. Base is sponsored by CDP; other chains use whatever policy or bundler you configure."
+      "description": "Paymaster/bundler endpoint per chain (ERC-4337 v0.7)."
     },
     "cdp_policy_id": {
       "type": "string",
@@ -341,7 +342,7 @@
           "type": "object"
         }
       },
-      "description": "Per-chain user acknowledgement: sender, endpoint, policy_id, targets, confirmed_at. The paymaster independently enforces its real allowlist."
+      "description": "Per-chain user acknowledgement: sender, endpoint, policy_id, targets, confirmed_at."
     },
     "signer_keystore": {
       "type": "string",

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { base44 } from '@/api/base44Client';
-import { Play, Square, RefreshCw, Settings, History, FileCode, Terminal, Inbox, TrendingUp, FlaskConical, Network, Beaker, Rocket } from 'lucide-react';
+import { Play, Square, RefreshCw, Settings, History, FileCode, Inbox, TrendingUp, FlaskConical, Network, Beaker, Rocket } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -22,9 +22,9 @@ import SignerCard from '@/components/arb/SignerCard';
 import PrerequisitesChecklist from '@/components/arb/PrerequisitesChecklist';
 import RevenueProjector from '@/components/arb/RevenueProjector';
 import NearMissPanel from '@/components/arb/NearMissPanel';
+import SettlementPlanePanel from '@/components/arb/SettlementPlanePanel';
 import OptimizerPanel from '@/components/arb/OptimizerPanel';
 import LiveProfitChart from '@/components/arb/LiveProfitChart';
-import MicroProfitAccumulator from '@/components/arb/MicroProfitAccumulator';
 import RouterVisualization from '@/components/arb/RouterVisualization';
 import BuilderPlusWizard from '@/components/arb/BuilderPlusWizard';
 import { Badge } from '@/components/ui/badge';
@@ -135,7 +135,7 @@ export default function Dashboard() {
           <TabsContent value="candidates" className="space-y-4">
             <ScanSummary results={engine.results} />
             <RouterVisualization results={engine.results} opportunities={engine.opportunities} />
-            <MicroProfitAccumulator candidates={allCandidates} minProfitUsd={config?.min_profit_usd} config={config} onExecuteBatch={engine.executeBatch} />
+            <SettlementPlanePanel refreshKey={engine.history[0]?.cycle || 0} />
             <NearMissPanel misses={engine.nearMisses} />
             <div>
               <h2 className="text-sm font-semibold mb-2">Top candidates (live simulation)</h2>

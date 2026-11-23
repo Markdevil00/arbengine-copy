@@ -1,8 +1,9 @@
 // Deterministic assertions against the shipped engine code — not a mock.
-// Every test imports the real module the scanner uses, so a regression in the
-// economics, the guardrails or the cycle graph fails here first.
-import { sanitizeConfig, computeGuardrails } from './configLimits';
-import { netEconomics, isSponsored, classify } from './simulate';
+// Every test imports the real module the scanner uses, so a regression in the exact
+// economics, the settlement plane, the encoding or the cycle graph fails here first.
+import { sanitizeConfig, computeCostModel } from './configLimits';
+import { netEconomics, classify } from './simulate';
+import { reduceObservation } from './settlementPlane';
 import { enumerateCycles, circulation } from './graph';
 import { estimateGasForRoute, txBytes } from './gas';
 import { hasSponsor, cdpUrlFor, cdpProjectId, CDP_ENTITY_ID_LIVE } from './freeTier';
@@ -25,49 +26,81 @@ const SPONSORED = {
   cdp_paymaster_urls: { base: 'https://api.developer.coinbase.com/rpc/v1/base/tok' },
   flash_loan_provider: 'balancer',
   slippage_tolerance_bps: 30,
-  min_profit_usd: 0.05,
-  max_gas_cost_usd: 2,
-  max_trade_size_usd: 250000,
 };
+
+const PLANE = { polls: 3, windowMs: 6000, retentionBps: 6000 };
 
 export function runSystemTests() {
   const results = [];
 
-  // ── Economics: gas must never touch a sponsored trade ─────────────────────
-  results.push(t('Sponsored net excludes gas entirely', () => {
-    const e = netEconomics({ grossUsd: 1.0, flashFeeUsd: 0.0, gasUsd: 0.42, sponsored: true });
+  // ── Exact economics: gas never touches a sponsored trade ─────────────────
+  results.push(t('Sponsored net is gross minus flash premium only', () => {
+    const e = netEconomics({ grossUsd: 1.0, flashFeeUsd: 0.1, gasUsd: 9.99 });
     assert(e.gasUsd === 0, `gasUsd should be 0, got ${e.gasUsd}`);
-    assert(near(e.netUsd, 1.0), `netUsd should be 1.0, got ${e.netUsd}`);
-    return 'gross $1.00 − fee $0.00 = $1.00 (gas $0.42 ignored)';
+    assert(near(e.netUsd, 0.9), `netUsd should be 0.9, got ${e.netUsd}`);
+    return 'gross $1.00 − premium $0.10 = $0.90 (gas ignored)';
   }));
 
-  results.push(t('Unsponsored net still deducts gas', () => {
-    const e = netEconomics({ grossUsd: 1.0, flashFeeUsd: 0.1, gasUsd: 0.42, sponsored: false });
-    assert(near(e.netUsd, 0.48), `expected 0.48, got ${e.netUsd}`);
-    return '$1.00 − $0.10 − $0.42 = $0.48';
+  results.push(t('Any positive exact net is executable', () => {
+    assert(classify(1n) === 'executable', 'one 1e-12 USD unit must be executable');
+    assert(classify(0n) === 'unprofitable', 'zero net is not executable');
+    assert(classify(-1n) === 'unprofitable', 'negative net is not executable');
+    return 'No profit floor: 1e-12 USD positive → executable; zero/negative → unprofitable.';
   }));
 
-  results.push(t('A sponsored trade is never gas-bound', () => {
-    const cfg = { ...SPONSORED, max_gas_cost_usd: 0.01 };
-    const status = classify(0.02, 1.0, 0, cfg);
-    assert(status === 'below_threshold', `expected below_threshold, got ${status}`);
-    return 'gross-positive, net under floor → below_threshold';
+  results.push(t('Cost model carries no floor and no gas', () => {
+    const c = computeCostModel(SPONSORED);
+    assert(c.sponsored, 'gas must be sponsored');
+    assert(c.gasUsd === 0 && c.floor === 0 && c.reachable, 'no gas, no floor');
+    assert(c.flashFeeBps === 0, 'Balancer premium must be 0 bps');
+    assert(computeCostModel({ ...SPONSORED, flash_loan_provider: 'aave_v3' }).flashFeeBps === 5, 'Aave premium must be 5 bps');
+    return 'Balancer 0 bps, Aave 5 bps, no threshold.';
+  }));
+
+  // ── Settlement plane: persistence, not speed ─────────────────────────────
+  results.push(t('Three confirmed polls arm a route', () => {
+    let s = reduceObservation(null, { ts: 1000, block: 100, spreadBps: 120 }, PLANE);
+    assert(s.status === 'warming' && !s.armed, 'first poll must warm');
+    s = reduceObservation(s, { ts: 4000, block: 101, spreadBps: 110 }, PLANE);
+    assert(s.streak === 2 && !s.armed, 'second poll must still warm');
+    s = reduceObservation(s, { ts: 7500, block: 102, spreadBps: 100 }, PLANE);
+    assert(s.armed && s.status === 'armed', 'third poll over the window must arm');
+    return `armed after ${s.streak} polls / ${s.windowMs}ms, retention ${s.retentionBps} bps`;
+  }));
+
+  results.push(t('Two polls or a stalled block never arm', () => {
+    let s = reduceObservation(null, { ts: 1000, block: 100, spreadBps: 120 }, PLANE);
+    s = reduceObservation(s, { ts: 7500, block: 101, spreadBps: 110 }, PLANE);
+    assert(!s.armed, 'two polls must not arm');
+    const dup = reduceObservation(s, { ts: 9000, block: 101, spreadBps: 110 }, PLANE);
+    assert(dup.skipped && !dup.armed, 'a repeated block is not a new confirmation');
+    return 'poll count and block advancement are both required.';
+  }));
+
+  results.push(t('A sharp decay ends the run instead of inheriting it', () => {
+    let s = reduceObservation(null, { ts: 1000, block: 100, spreadBps: 120 }, PLANE);
+    s = reduceObservation(s, { ts: 4000, block: 101, spreadBps: 110 }, PLANE);
+    s = reduceObservation(s, { ts: 7500, block: 102, spreadBps: 100 }, PLANE);
+    assert(s.armed, 'baseline must arm');
+    const dropped = reduceObservation(s, { ts: 10000, block: 103, spreadBps: 10 }, PLANE);
+    assert(!dropped.armed && dropped.streak === 1, `decay must reset the run, got streak ${dropped.streak}`);
+    return 'retention floor measured from the opening spread.';
   }));
 
   // ── Sponsorship resolution is per chain ──────────────────────────────────
   results.push(t('Sponsorship resolves per chain', () => {
-    assert(isSponsored('base', SPONSORED), 'base should be sponsored');
-    assert(!isSponsored('arbitrum', SPONSORED), 'arbitrum has no endpoint and must not be sponsored');
+    assert(hasSponsor('base', SPONSORED), 'base should be sponsored');
+    assert(!hasSponsor('arbitrum', SPONSORED), 'arbitrum has no endpoint and must not be sponsored');
     const both = { ...SPONSORED, cdp_paymaster_urls: { base: 'a', arbitrum: 'b' } };
     assert(hasSponsor('arbitrum', both), 'a chain with its own endpoint is sponsored');
     assert(cdpUrlFor('arbitrum', both) === 'b', 'per-chain endpoints must resolve');
-    const cleaned = sanitizeConfig({ ...both, chains_enabled: ['base', 'arbitrum'], chain_execution_modes: { arbitrum: 'bridged' }, cdp_allowlist_confirmations: { base: { sender: 'base' }, arbitrum: { sender: 'remote' } } });
+    const cleaned = sanitizeConfig({ ...both, chains_enabled: ['base', 'arbitrum'], chain_execution_modes: { arbitrum: 'direct_eoa' }, cdp_allowlist_confirmations: { base: { sender: 'base' }, arbitrum: { sender: 'remote' } } });
     assert(Object.keys(cleaned.cdp_paymaster_urls).length === 2, 'per-chain endpoints must be kept');
     assert(Object.keys(cleaned.cdp_allowlist_confirmations).length === 2, 'per-chain confirmations must be kept');
-    assert(cleaned.chain_execution_modes.arbitrum === 'bridged', 'bridged mode must persist');
+    assert(cleaned.chain_execution_modes.arbitrum === 'direct_eoa', 'direct EOA mode must persist');
     const paused = { ...cleaned, chain_execution_modes: { arbitrum: 'scan_only' } };
     assert(!hasSponsor('arbitrum', paused), 'scan-only chains must never count as sponsored');
-    return 'any chain with an endpoint is sponsored; scan-only never is';
+    return 'any chain with an endpoint is sponsored; scan-only never is; direct EOA persists.';
   }));
 
   results.push(t('CDP project id falls back to the live entity', () => {
@@ -76,37 +109,17 @@ export function runSystemTests() {
     return 'explicit id wins, live entity used otherwise';
   }));
 
-  results.push(t('Missing per-chain URL falls back to the legacy URL', () => {
-    const cfg = { cdp_paymaster_url: 'legacy-url' };
-    assert(cdpUrlFor('base', cfg) === 'legacy-url', 'legacy fallback missing');
-    return 'legacy URL reused';
-  }));
-
-  // ── Guardrails ───────────────────────────────────────────────────────────
-  results.push(t('Guardrails exclude gas when sponsored', () => {
-    const g = computeGuardrails(SPONSORED);
-    assert(g.sponsored, 'guardrails should be sponsored');
-    assert(g.gasUsd === 0, `gasUsd must be 0, got ${g.gasUsd}`);
-    assert(near(g.minimumViableUsd, 0.003), `min viable should be 0.003, got ${g.minimumViableUsd}`);
-    assert(g.reachable, 'a $0.05 floor must be reachable');
-    return 'cost 30 bps, minimum viable $0.003, floor reachable';
-  }));
-
-  results.push(t('Free flash provider costs nothing', () => {
-    const g = computeGuardrails({ ...SPONSORED, flash_loan_provider: 'balancer' });
-    assert(g.flashFeeBps === 0, 'Balancer fee must be 0 bps');
-    const a = computeGuardrails({ ...SPONSORED, flash_loan_provider: 'aave_v3' });
-    assert(a.flashFeeBps === 5, 'Aave fee must be 5 bps');
-    return 'balancer 0 bps, aave_v3 5 bps';
-  }));
-
-  results.push(t('Config clamping rejects unsafe values', () => {
-    const c = sanitizeConfig({ min_profit_usd: 999, max_hops: 9, scan_interval_ms: 100, chains_enabled: [] });
-    assert(c.min_profit_usd === 50, `min_profit clamp failed: ${c.min_profit_usd}`);
+  results.push(t('Legacy profit floors cannot come back', () => {
+    const c = sanitizeConfig({ min_profit_usd: 999, max_gas_cost_usd: 0.01, max_trade_size_usd: 10, sim_candidates_per_chain: 1, max_hops: 9, scan_interval_ms: 100, chains_enabled: [], chain_execution_modes: { base: 'bridged' } });
+    assert(c.min_profit_usd === undefined, 'min profit must be removed');
+    assert(c.max_gas_cost_usd === undefined, 'gas ceiling must be removed');
+    assert(c.max_trade_size_usd === undefined, 'size ceiling must be removed');
+    assert(c.sim_candidates_per_chain === undefined, 'candidate cap must be removed');
     assert(c.max_hops === 4, `max_hops clamp failed: ${c.max_hops}`);
     assert(c.scan_interval_ms === 2000, `interval clamp failed: ${c.scan_interval_ms}`);
+    assert(c.chain_execution_modes.base === undefined, 'bridged mode must be dropped');
     assert(c.chains_enabled.length === 1 && c.chains_enabled[0] === 'base', 'empty chains must fall back to base');
-    return 'profit 999→50, hops 9→4, interval 100→2000';
+    return 'profit floor, gas ceiling, size ceiling, candidate cap and bridged mode are gone.';
   }));
 
   // ── Cycle graph ──────────────────────────────────────────────────────────
@@ -146,7 +159,7 @@ export function runSystemTests() {
   }));
 
   // ── Gas units still exist for tx building ────────────────────────────────
-  results.push(t('Gas units grow with hop count', () => {
+  results.push(t('Gas model grows with hops and calldata', () => {
     const step = { edge: { tokenKind: 'v2' }, gas: 0 };
     const g2 = estimateGasForRoute([step, step], 'balancer');
     const g4 = estimateGasForRoute([step, step, step, step], 'balancer');

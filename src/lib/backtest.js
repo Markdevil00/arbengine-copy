@@ -104,12 +104,14 @@ export async function runBacktest({ chain, route, tradeSizeUsd, hoursBack, sampl
   // Get current token price for USD conversion.
   const allEdges = buildEdges(chain, config.dexes_enabled, config.token_whitelist, config.token_blacklist);
   const prices = await probePrices(rpcUrl, chain, allEdges);
-  const startUsd = prices[startToken.address.toLowerCase()]?.usd || 0;
-  const nativeUsd = prices[cc.wrappedNative.toLowerCase()]?.usd || 0;
+  const startPrice = prices[startToken.address.toLowerCase()] || { usd: 0, priceUnits: 0n };
+  const nativePrice = prices[cc.wrappedNative.toLowerCase()] || { usd: 0, priceUnits: 0n };
+  const startUsd = startPrice.usd || 0;
+  const nativeUsd = nativePrice.usd || 0;
 
   if (startUsd === 0) throw new Error(`Could not price start token ${startToken.symbol}`);
 
-  const amountIn = usdToBaseUnits(tradeSizeUsd, { usd: startUsd }, startToken.decimals);
+  const amountIn = usdToBaseUnits(tradeSizeUsd, startPrice, startToken.decimals);
   if (amountIn === 0n) throw new Error('Trade size too small for this token');
 
   const samples = [];
@@ -122,12 +124,15 @@ export async function runBacktest({ chain, route, tradeSizeUsd, hoursBack, sampl
       if (!r) {
         samples.push({ block: block.number, timestamp: gasCtx.timestamp, status: 'no_quote', netUsd: 0, grossUsd: 0 });
       } else {
-        const ctx = { start: startToken, startUsd, nativeUsd, flashTerms, gasCtx, config, sponsored };
+        const ctx = {
+          start: startToken, startUsd, startPriceUnits: startPrice.priceUnits,
+          nativeUsd, nativePriceUnits: nativePrice.priceUnits, flashTerms, gasCtx, config, sponsored: true,
+        };
         const priced = priceResult(r, ctx);
         if (!priced) {
           samples.push({ block: block.number, timestamp: gasCtx.timestamp, status: 'no_flash', netUsd: 0, grossUsd: 0 });
         } else {
-          const status = classify(priced.netUsd, priced.grossUsd, priced.gasUsd, config);
+          const status = classify(priced.netUsdUnits);
           samples.push({
             block: block.number, timestamp: gasCtx.timestamp, status,
             netUsd: priced.netUsd, grossUsd: priced.grossUsd, gasUsd: priced.gasUsd,
@@ -151,8 +156,6 @@ export function analyzeBacktest(samples, ctx) {
   const valid = samples.filter(s => s.status !== 'error' && s.status !== 'no_quote' && s.status !== 'no_flash');
   const profitable = valid.filter(s => s.netUsd > 0);
   const executable = valid.filter(s => s.status === 'executable');
-  const belowThreshold = valid.filter(s => s.status === 'below_threshold');
-  const gasBound = valid.filter(s => s.status === 'gas_bound');
   const unprofitable = valid.filter(s => s.status === 'unprofitable');
 
   const totalNet = profitable.reduce((s, p) => s + p.netUsd, 0);
@@ -161,24 +164,11 @@ export function analyzeBacktest(samples, ctx) {
   const hitRate = valid.length ? (profitable.length / valid.length) * 100 : 0;
   const execRate = valid.length ? (executable.length / valid.length) * 100 : 0;
 
-  // Engine detection accuracy: of the profitable windows, how many would the current
-  // min_profit_usd threshold have caught as 'executable'?
-  const caughtByEngine = profitable.filter(p => p.netUsd >= config.min_profit_usd).length;
-  const missedByEngine = profitable.length - caughtByEngine;
-  const detectionRate = profitable.length ? (caughtByEngine / profitable.length) * 100 : 0;
-
-  // Find the optimal threshold: what min_profit would maximize caught profit vs missed opportunities?
-  const netValues = profitable.map(p => p.netUsd).sort((a, b) => a - b);
-  let bestThreshold = config.min_profit_usd;
-  let bestScore = -Infinity;
-  for (const t of [0.01, 0.05, 0.10, 0.25, 0.50, 1.00, 2.00, 5.00]) {
-    const caught = profitable.filter(p => p.netUsd >= t);
-    const caughtProfit = caught.reduce((s, p) => s + p.netUsd, 0);
-    const missed = profitable.length - caught.length;
-    // Score: total caught profit minus penalty for missed opportunities (each miss costs avg profit).
-    const score = caughtProfit - missed * avgNet * 0.5;
-    if (score > bestScore) { bestScore = score; bestThreshold = t; }
-  }
+  // No profit floor: every profitable window is executable, so detection is 100% of them.
+  const caughtByEngine = profitable.length;
+  const missedByEngine = 0;
+  const detectionRate = profitable.length ? 100 : 0;
+  const bestThreshold = 0;
 
   // Time-of-day analysis: which hours had the most profitable windows?
   const hourlyBuckets = {};
@@ -215,16 +205,6 @@ export function analyzeBacktest(samples, ctx) {
     detail: sponsored ? 'Gas sponsored on this chain' : 'Ensure provider has sufficient liquidity for the trade size',
   });
 
-  // Recommend min profit threshold adjustment.
-  if (bestThreshold !== config.min_profit_usd) {
-    provisioningRecommendations.push({
-      type: 'threshold',
-      label: 'Recommended min profit',
-      value: `$${bestThreshold.toFixed(2)}`,
-      detail: `Current $${config.min_profit_usd.toFixed(2)} misses ${missedByEngine} profitable windows. Lowering to $${bestThreshold.toFixed(2)} captures ${caughtByEngine + profitable.filter(p => p.netUsd >= bestThreshold && p.netUsd < config.min_profit_usd).length}/${profitable.length} windows.`,
-    });
-  }
-
   // Token provisioning: which tokens need to be in the whitelist.
   provisioningRecommendations.push({
     type: 'tokens',
@@ -240,8 +220,8 @@ export function analyzeBacktest(samples, ctx) {
       validSamples: valid.length,
       profitableCount: profitable.length,
       executableCount: executable.length,
-      belowThresholdCount: belowThreshold.length,
-      gasBoundCount: gasBound.length,
+      belowThresholdCount: 0,
+      gasBoundCount: 0,
       unprofitableCount: unprofitable.length,
       totalNetUsd: totalNet,
       maxNetUsd: maxNet,
@@ -252,7 +232,7 @@ export function analyzeBacktest(samples, ctx) {
       missedByEngine,
       detectionRate,
       bestThreshold,
-      currentThreshold: config.min_profit_usd,
+      currentThreshold: 0,
       bestHours: bestHours.slice(0, 3),
       tokenPath,
       dexPath,

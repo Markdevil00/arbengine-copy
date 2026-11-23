@@ -51,16 +51,21 @@ async function checkChain(chain, config, signer) {
   }
   checks.steps.push({ id: 'flash_loan', label: `${flashProvider} available`, status: flashOk ? 'pass' : 'fail', detail: flashOk ? 'Ready' : 'Provider contract not found' });
 
-  // 5. Paymaster / bundler endpoint for this chain
+  // 5. Submission path for this chain
   const cdpUrl = paymasterUrl(config, chain);
   const mode = chainMode(config, chain);
-  const cdpOk = config?.gas_sponsorship_mode === 'cdp_paymaster' && !!cdpUrl;
-  checks.steps.push({ id: 'cdp', label: `${EXECUTION_MODE_LABELS[mode]} endpoint`, status: cdpOk ? 'pass' : 'pending', detail: cdpOk ? 'Endpoint configured; the paymaster must approve each operation' : `Add a paymaster or bundler endpoint for ${chain}` });
+  const direct = mode === 'direct_eoa';
+  const needsPaymaster = mode === 'cdp_paymaster' || mode === 'custom_paymaster';
+  const cdpOk = !needsPaymaster || (config?.gas_sponsorship_mode === 'cdp_paymaster' && !!cdpUrl);
+  checks.steps.push({
+    id: 'cdp', label: `${EXECUTION_MODE_LABELS[mode]} path`, status: cdpOk ? 'pass' : 'pending',
+    detail: direct ? 'Signer EOA pays this chain’s gas; no CDP portal needed' : cdpOk ? 'Endpoint configured; the paymaster must approve each operation' : `Add a paymaster or bundler endpoint for ${chain}`,
+  });
   let account = '';
   let accountAuthorized = false;
-  if (cdpOk && signer) {
+  if (signer && (cdpOk || direct)) {
     try {
-      account = await getSmartAccountAddress(rpcUrl, signer.address);
+      account = direct ? signer.address : await getSmartAccountAddress(rpcUrl, signer.address);
       if (execOk) {
         const values = await Promise.all(['owner()', 'operator()'].map(async signature => {
           const value = await rpc(rpcUrl, 'eth_call', [{ to: execAddr, data: '0x' + selector(signature) }, 'latest']);
@@ -70,9 +75,17 @@ async function checkChain(chain, config, signer) {
       }
     } catch { /* The checklist remains pending; submission cannot bypass it. */ }
   }
-  const policyOk = !!account && policyConfirmed(config, chain, account, execAddr);
-  checks.steps.push({ id: 'policy', label: 'User-confirmed CDP allowlist', status: policyOk ? 'pass' : 'pending', detail: policyOk ? 'Acknowledged by user; independently checked by CDP' : 'Allowlist and confirm the smart account and target contracts' });
-  checks.steps.push({ id: 'account', label: 'Smart account authorized', status: accountAuthorized ? 'pass' : 'pending', detail: accountAuthorized ? account : 'Deploy through CDP so the smart account owns the executor' });
+  const policyOk = direct ? true : (!!account && policyConfirmed(config, chain, account, execAddr));
+  checks.steps.push({
+    id: 'policy', label: direct ? 'No sponsorship policy needed' : 'User-confirmed CDP allowlist',
+    status: policyOk ? 'pass' : 'pending',
+    detail: direct ? 'Direct EOA execution is atomic and needs no paymaster policy' : policyOk ? 'Acknowledged by user; independently checked by CDP' : 'Allowlist and confirm the smart account and target contracts',
+  });
+  checks.steps.push({
+    id: 'account', label: direct ? 'Signer EOA authorized' : 'Smart account authorized',
+    status: accountAuthorized ? 'pass' : 'pending',
+    detail: accountAuthorized ? account : direct ? 'Relaunch the executor from the signer EOA' : 'Deploy through CDP so the smart account owns the executor',
+  });
 
   // 6. Token provisioning
   const customTokens = (config?.custom_tokens?.[chain] || []).filter(t => t.verified);
