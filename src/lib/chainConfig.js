@@ -228,6 +228,7 @@ export const DEFAULT_CONFIG = {
   scan_interval_ms: 3000,
   gas_multiplier: 1.15,
   max_trade_size_usd: 0,
+  dynamic_params: true,
   persistence_polls: 3,
   persistence_window_ms: 6000,
   persistence_retention_bps: 6000,
@@ -255,6 +256,7 @@ export const DEFAULT_CONFIG = {
   rpc_provider_key: '',
   ws_rpc_urls: { base: '', arbitrum: '', polygon: '', optimism: '', ethereum: '', bsc: '', avalanche: '' },
   signer_keystore: '',
+  custom_tokens: {},
   is_active: true,
   strategy_preset: 'custom',
 };

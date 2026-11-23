@@ -17,7 +17,7 @@ import { shouldSkipRoute, observe } from './pathPruning';
 import { getRouteHints, routeHintKey, warmStartSizes, learnRoute } from './optimizer';
 import { getMergedTokens } from './tokenProvisioning';
 import { observeRoute, attachNet, planeRank, planeSummary, optionsFor, getPlaneState } from './settlementPlane';
-import { dexesForChain, trimEdgesToBudget, adaptiveChainBudget, recordChainLatency } from './dexCatalog';
+import { dexesForChain, trimEdgesToBudget, adaptiveChainBudget, recordChainLatency, chainLatency } from './dexCatalog';
 import { meanReversionPrior } from './meanReversion';
 import { baseToUsd, unitsToNumber, formatUsd } from './precise';
 
@@ -229,6 +229,7 @@ export async function scanChain(chain, config, log, options = {}) {
     const ctxFor = (p) => ({
       start: p.start, startUsd: p.price.usd, startPriceUnits: p.priceUnits,
       nativeUsd, nativePriceUnits, flashTerms, gasCtx, config, sponsored: true,
+      chain, spreadBps: toBps(p.circ), latencyMs: chainLatency(chain),
     });
     const candidates = [];
     if (plans.length) {

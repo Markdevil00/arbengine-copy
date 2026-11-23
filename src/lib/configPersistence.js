@@ -7,9 +7,15 @@ const memory = new Map();
 const queues = new Map();
 export const CONFIG_MAPS = ['rpc_urls', 'ws_rpc_urls', 'executor_contracts', 'executor_launch_registry', 'cdp_paymaster_urls', 'custom_tokens', 'cdp_allowlist_confirmations', 'chain_execution_modes', 'dexes_by_chain'];
 export const configStorageKey = (userId) => `arb:settings:v2:${appParams.appId}:${userId}`;
+// Maps the settings screens replace wholesale: a chain dropped from a selection has to
+// disappear, which a merge can never express.
+export const REPLACE_MAPS = ['dexes_by_chain'];
 export const mergeConfig = (base = {}, patch = {}) => {
   const merged = { ...base, ...patch };
-  for (const key of CONFIG_MAPS) if (patch[key]) merged[key] = { ...(base[key] || {}), ...patch[key] };
+  for (const key of CONFIG_MAPS) {
+    if (!patch[key]) continue;
+    merged[key] = REPLACE_MAPS.includes(key) ? { ...patch[key] } : { ...(base[key] || {}), ...patch[key] };
+  }
   // These maps REPLACE, rather than merge, so removed chain settings stay removed.
   if ('cdp_paymaster_urls' in patch) {
     merged.cdp_paymaster_urls = { ...(base.cdp_paymaster_urls || {}), ...(patch.cdp_paymaster_urls || {}) };
@@ -21,6 +27,35 @@ export const mergeConfig = (base = {}, patch = {}) => {
   return merged;
 };
 export function invalidateConfigCache(userId) { memory.delete(userId); }
+
+// A reset keeps the user's connections (wallet, RPC endpoints, credentials, deployed
+// executors) and returns every engine knob to its default.
+const RESET_PRESERVED = [
+  'profit_destination_wallet', 'rpc_provider', 'rpc_provider_key', 'rpc_urls', 'ws_rpc_urls',
+  'signer_keystore', 'executor_contracts', 'executor_launch_registry', 'executor_abi',
+  'cdp_project_id', 'cdp_client_api_key', 'cdp_policy_id', 'cdp_paymaster_url', 'cdp_paymaster_urls',
+  'cdp_allowlist_confirmations', 'chain_execution_modes', 'custom_tokens',
+];
+
+// Browser reset: drop the cached config and every section draft, so nothing stale returns.
+export function clearBrowserSettings(userId) {
+  invalidateConfigCache(userId);
+  const prefix = configStorageKey(userId);
+  try {
+    for (const key of Object.keys(localStorage)) if (key.startsWith(prefix)) localStorage.removeItem(key);
+  } catch { /* unavailable storage needs no clearing */ }
+}
+
+export async function resetUserConfig(userId) {
+  const cached = readConfigCache(userId);
+  const preserved = Object.fromEntries(
+    RESET_PRESERVED
+      .filter(key => cached.config[key] !== undefined && cached.config[key] !== '' && cached.config[key] !== null)
+      .map(key => [key, cached.config[key]])
+  );
+  clearBrowserSettings(userId);
+  return persistUserConfig(userId, { ...DEFAULT_CONFIG, ...preserved });
+}
 export function readConfigCache(userId) {
   if (memory.has(userId)) return memory.get(userId);
   try {

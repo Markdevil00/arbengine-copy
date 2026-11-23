@@ -17,6 +17,7 @@ import {
   trimEdgesToBudget, adaptiveChainBudget, recordChainLatency, PHONE_CHAIN_CALL_BUDGET,
 } from './dexCatalog';
 import { meanReversionPrior } from './meanReversion';
+import { dynamicSlippageBps, dynamicGasMultiplier, dynamicGasLimit, congestionIndex, congestionFromFees } from './dynamicParams';
 
 const t = (name, fn) => {
   try {
@@ -301,6 +302,43 @@ export function runSystemTests() {
     assert(r.halfLifePolls != null && r.halfLifePolls < 4, `half-life ${r.halfLifePolls}`);
     assert(meanReversionPrior([{ spreadBps: 5 }]).weight === 1, 'too few samples must stay neutral');
     return `reverting ${r.weight.toFixed(2)} (half-life ${r.halfLifePolls.toFixed(1)} polls) vs trending ${tr.weight.toFixed(2)}`;
+  }));
+
+  // ── Dynamic parameters never exceed the user's own bounds ─────────────────
+  results.push(t('Slippage stays inside the user ceiling and follows the block', () => {
+    const cfg = { slippage_tolerance_bps: 30, dynamic_params: true };
+    const calm = dynamicSlippageBps(cfg, { hops: 4, spreadBps: 40, congestion: 0.1 });
+    const busy = dynamicSlippageBps(cfg, { hops: 4, spreadBps: 140, congestion: 0.95 });
+    assert(calm >= 1 && busy <= 30, `calm ${calm}, busy ${busy}`);
+    assert(calm < busy, `calm ${calm} must be tighter than busy ${busy}`);
+    assert(dynamicSlippageBps(cfg, { hops: 4, spreadBps: 9999, congestion: 1 }) === 30, 'the ceiling must never be exceeded');
+    assert(dynamicSlippageBps({ ...cfg, dynamic_params: false }, { hops: 4, spreadBps: 40, congestion: 0.1 }) === 30, 'off means the configured value, verbatim');
+    assert(dynamicSlippageBps({ slippage_tolerance_bps: 4 }, { hops: 2, spreadBps: 0, congestion: 0 }) >= 1, 'a tight ceiling still yields a usable guard');
+    return `${calm} bps calm → ${busy} bps busy, ceiling 30`;
+  }));
+
+  results.push(t('Gas headroom adapts to fees and latency inside the ceiling', () => {
+    const cfg = { gas_multiplier: 1.15, dynamic_params: true };
+    const calm = dynamicGasMultiplier(cfg, { hops: 4, congestion: 0.1, latencyMs: 400 });
+    const busy = dynamicGasMultiplier(cfg, { hops: 4, congestion: 1, latencyMs: 6000 });
+    assert(calm >= 1 && calm < busy, `calm ${calm} vs busy ${busy}`);
+    assert(busy <= 1.15, `busy ${busy} must respect the ceiling`);
+    assert(dynamicGasMultiplier(cfg, { hops: 4, congestion: 1, latencyMs: 9000 }) <= 1.15, 'latency cannot push past the ceiling');
+    assert(dynamicGasMultiplier({ ...cfg, dynamic_params: false }, { congestion: 0.1 }) === 1.15, 'off means the configured value');
+    const wide = dynamicGasMultiplier({ gas_multiplier: 2 }, { hops: 4, congestion: 1, latencyMs: 9000 });
+    assert(wide > 1.15, `a wider ceiling must be usable, got ${wide}`);
+    const limit = dynamicGasLimit(1000000, cfg, { hops: 4, congestion: 0.1 });
+    assert(limit.gasLimit >= 1000000 && limit.multiplier === calm, 'the limit is the estimate times the dynamic multiplier');
+    return `${calm.toFixed(2)}× calm → ${busy.toFixed(2)}× busy (ceiling 1.15×)`;
+  }));
+
+  results.push(t('Congestion reads the fee market, not a constant', () => {
+    assert(congestionIndex({ baseFee: 100n, tip: 0n }) === 0, 'no priority bid is calm');
+    assert(congestionIndex({ baseFee: 100n, tip: 200n }) === 1, 'a bid at twice the base fee is saturated');
+    assert(congestionIndex({}) === 0.5, 'an unknown fee market stays neutral');
+    assert(congestionFromFees({ maxFeePerGas: 120n, maxPriorityFeePerGas: 20n }) === congestionIndex({ baseFee: 100n, tip: 20n }), 'fee quotes must reduce to base plus tip');
+    assert(congestionFromFees({ maxFeePerGas: '0x78', maxPriorityFeePerGas: '0x14' }) === congestionFromFees({ maxFeePerGas: 120n, maxPriorityFeePerGas: 20n }), 'hex and bigint quotes agree');
+    return 'tip / base fee, clamped, hex or bigint';
   }));
 
   for (const [name, check] of executionEncodingTests()) results.push(t(name, check));

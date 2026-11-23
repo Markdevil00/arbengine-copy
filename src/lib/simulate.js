@@ -7,6 +7,7 @@
 // and for the direct-EOA path, but it can never shrink a recorded profit.
 import { quoteBatch } from './quotes';
 import { estimateGasForRoute, gasCostUsdUnits } from './gas';
+import { congestionIndex, dynamicSlippageBps, dynamicGasMultiplier } from './dynamicParams';
 import { pickProvider } from './flashLoan';
 import { hasSponsor } from './freeTier';
 import { USD_SCALE, baseToUsd, unitsToNumber, usdUnits, formatUsd } from './precise';
@@ -55,7 +56,11 @@ export function priceResult(raw, ctx) {
   const provider = pickProvider(flashTerms, config.flash_loan_provider, start.address, raw.amountIn);
   if (!provider) return null;
   const priceUnits = BigInt(ctx.startPriceUnits ?? start.priceUnits ?? usdUnits(startUsd || 0));
-  const slip = BigInt(config.slippage_tolerance_bps);
+  // Tolerance follows this trade: the edge it protects and how busy the block is, capped
+  // by the user's own ceiling.
+  const congestion = congestionIndex(gasCtx);
+  const slipBps = dynamicSlippageBps(config, { hops: raw.steps.length, spreadBps: ctx.spreadBps, congestion });
+  const slip = BigInt(slipBps);
   const steps = raw.steps.map((s, i) => {
     const tol = slip * BigInt(i + 1) > 9999n ? 9999n : slip * BigInt(i + 1);
     return { ...s, minOut: ((BigInt(s.amountOut) * (10000n - tol)) / 10000n).toString() };
@@ -66,9 +71,10 @@ export function priceResult(raw, ctx) {
   const grossUnits = baseToUsd(gross, d, priceUnits);
   const flashFeeUnits = baseToUsd(flashFee, d, priceUnits);
   const netUnits = grossUnits - flashFeeUnits;
-  const gas = estimateGasForRoute(steps, provider.provider);
+  const gas = estimateGasForRoute(steps, provider.provider, { chain: ctx.chain });
   const nativePriceUnits = BigInt(ctx.nativePriceUnits ?? usdUnits(nativeUsd || 0));
-  const gasUnits = gasCostUsdUnits(gas, gasCtx, steps.length, nativePriceUnits, config.gas_multiplier);
+  const gasMultiplier = dynamicGasMultiplier(config, { hops: steps.length, congestion, latencyMs: ctx.latencyMs });
+  const gasUnits = gasCostUsdUnits(gas, gasCtx, steps.length, nativePriceUnits, gasMultiplier);
   return {
     provider: provider.provider,
     feeBps: provider.feeBps,
@@ -84,6 +90,8 @@ export function priceResult(raw, ctx) {
     gasUsd: 0,
     gasUsdEstimate: unitsToNumber(gasUnits),
     gas,
+    slipBps,
+    gasMultiplier,
     netUsd: unitsToNumber(netUnits),
     netUsdUnits: netUnits.toString(),
     netUsdExact: formatUsd(netUnits, 12),

@@ -31,8 +31,9 @@ export async function getGasContext(rpcUrl, chain) {
   const block = head || await rpc(rpcUrl, 'eth_blockNumber', [])
     .then(h => ({ number: h })).catch(() => null);
   const gasPrice = big(gp);
+  const tipValue = big(tip);
   const baseFee = block?.baseFeePerGas ? big(block.baseFeePerGas) : null;
-  const viaBase = baseFee != null ? baseFee + big(tip) : 0n;
+  const viaBase = baseFee != null ? baseFee + tipValue : 0n;
   const effective = viaBase > gasPrice ? viaBase : gasPrice;
 
   const l1FeeByHops = {};
@@ -42,6 +43,8 @@ export async function getGasContext(rpcUrl, chain) {
   }
   return {
     gasPrice: effective,
+    baseFee: baseFee ?? 0n,
+    tip: tipValue,
     l1FeeByHops,
     blockNumber: block ? parseInt(block.number, 16) : 0,
     timestamp: block ? parseInt(block.timestamp, 16) : 0,

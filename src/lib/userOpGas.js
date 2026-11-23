@@ -16,7 +16,9 @@ const positive = (value, field) => {
 };
 
 export function applyGasEstimate(op, estimated, config, deployed) {
-  const multiplier = BigInt(Math.ceil(Math.max(1.15, Number(config?.gas_multiplier) || 1.15) * 1000));
+  // The configured multiplier is the headroom, not a floor the app imposes on it.
+  const configured = Math.min(3, Math.max(1, Number(config?.gas_multiplier) || 1.15));
+  const multiplier = BigInt(Math.ceil(configured * 1000));
   for (const field of GAS_FIELDS) {
     // A bundler that omits a field keeps the signed initial budget for it.
     if (estimated?.[field] == null) continue;

@@ -30,7 +30,8 @@
       "type": "number",
       "default": 30,
       "minimum": 1,
-      "maximum": 150
+      "maximum": 150,
+      "description": "Ceiling on the per-hop minimum-output guard. With dynamic_params on, each trade uses a value at or below this ceiling."
     },
     "flash_loan_provider": {
       "type": "string",
@@ -50,13 +51,19 @@
       "type": "number",
       "default": 1.15,
       "minimum": 1,
-      "maximum": 3
+      "maximum": 3,
+      "description": "Ceiling on gas headroom. With dynamic_params on, each trade uses a multiplier between 1.00 and this ceiling."
     },
     "max_trade_size_usd": {
       "type": "number",
       "default": 0,
       "minimum": 0,
       "description": "The user's own ceiling on the flash-loaned notional. 0 means no cap beyond pool liquidity; there is no app-imposed maximum."
+    },
+    "dynamic_params": {
+      "type": "boolean",
+      "default": true,
+      "description": "Compute slippage and gas headroom per trade from spread, hops, live fees and measured latency, inside the configured ceilings."
     },
     "persistence_polls": {
       "type": "number",

@@ -5,7 +5,12 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Save, RotateCcw } from 'lucide-react';
-import { CHAINS, FLASH_LOAN_PROVIDERS, DEFAULT_CONFIG } from '@/lib/chainConfig';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { CHAINS, FLASH_LOAN_PROVIDERS } from '@/lib/chainConfig';
+import { dynamicSlippageBps, dynamicGasMultiplier } from '@/lib/dynamicParams';
 import DexLoadPanel from './DexLoadPanel';
 import { EXECUTION_MODES, EXECUTION_MODE_LABELS, EXECUTION_MODE_HELP, chainMode } from '@/lib/chainExecution';
 import { CONFIG_LIMITS } from '@/lib/configLimits';
@@ -33,10 +38,20 @@ function NumberSetting({ label, value, onChange, limits, suffix }) {
   );
 }
 
-export default function EngineSettings({ config, onSave, isSaving }) {
+export default function EngineSettings({ config, onSave, onReset, isSaving }) {
   const { local, setLocal, clearDraft, error: draftError } = useSettingsDraft(config, 'engine');
   const [walletError, setWalletError] = useState('');
+  const [confirmReset, setConfirmReset] = useState(false);
   const set = (k, v) => setLocal(prev => ({ ...prev, [k]: v }));
+  const dynamic = local.dynamic_params !== false;
+  const slipCalm = dynamicSlippageBps(local, { hops: local.max_hops, spreadBps: 60, congestion: 0.2 });
+  const slipBusy = dynamicSlippageBps(local, { hops: local.max_hops, spreadBps: 120, congestion: 0.9 });
+  const multCalm = dynamicGasMultiplier(local, { hops: local.max_hops, congestion: 0.2 });
+  const multBusy = dynamicGasMultiplier(local, { hops: local.max_hops, congestion: 0.9 });
+  const handleReset = async () => {
+    setConfirmReset(false);
+    if (await onReset()) clearDraft();
+  };
 
   const toggleChain = (c) => set('chains_enabled', (local.chains_enabled || []).includes(c)
     ? local.chains_enabled.filter(x => x !== c) : [...(local.chains_enabled || []), c]);
@@ -55,21 +70,6 @@ export default function EngineSettings({ config, onSave, isSaving }) {
     }
     if (await onSave(patch)) clearDraft();
   };
-
-  const resetTunables = () => setLocal(prev => ({
-    ...prev,
-    max_hops: DEFAULT_CONFIG.max_hops, slippage_tolerance_bps: DEFAULT_CONFIG.slippage_tolerance_bps,
-    scan_interval_ms: DEFAULT_CONFIG.scan_interval_ms,
-    gas_multiplier: DEFAULT_CONFIG.gas_multiplier,
-    persistence_polls: DEFAULT_CONFIG.persistence_polls,
-    persistence_window_ms: DEFAULT_CONFIG.persistence_window_ms,
-    persistence_retention_bps: DEFAULT_CONFIG.persistence_retention_bps,
-    max_trade_size_usd: DEFAULT_CONFIG.max_trade_size_usd,
-    flash_loan_provider: DEFAULT_CONFIG.flash_loan_provider, auto_execute: DEFAULT_CONFIG.auto_execute,
-    dry_run_mode: DEFAULT_CONFIG.dry_run_mode, dexes_enabled: DEFAULT_CONFIG.dexes_enabled,
-    dexes_by_chain: DEFAULT_CONFIG.dexes_by_chain, per_chain_call_budget: DEFAULT_CONFIG.per_chain_call_budget,
-    profit_destination_wallet: prev.profit_destination_wallet,
-  }));
 
   return (
     <div className="space-y-4">
@@ -122,8 +122,8 @@ export default function EngineSettings({ config, onSave, isSaving }) {
         <h3 className="text-sm font-semibold">Execution & risk</h3>
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
           <NumberSetting label="Max hops" value={local.max_hops} onChange={v => set('max_hops', v)} limits="max_hops" />
-          <NumberSetting label="Slippage (bps)" value={local.slippage_tolerance_bps} onChange={v => set('slippage_tolerance_bps', v)} limits="slippage_tolerance_bps" />
-          <NumberSetting label="Gas multiplier" value={local.gas_multiplier} onChange={v => set('gas_multiplier', v)} limits="gas_multiplier" />
+          <NumberSetting label={dynamic ? 'Slippage ceiling (bps)' : 'Slippage (bps)'} value={local.slippage_tolerance_bps} onChange={v => set('slippage_tolerance_bps', v)} limits="slippage_tolerance_bps" />
+          <NumberSetting label={dynamic ? 'Gas multiplier ceiling' : 'Gas multiplier'} value={local.gas_multiplier} onChange={v => set('gas_multiplier', v)} limits="gas_multiplier" />
           <NumberSetting label="Scan interval (ms)" value={local.scan_interval_ms} onChange={v => set('scan_interval_ms', v)} limits="scan_interval_ms" />
           <NumberSetting label="Confirmation polls" value={local.persistence_polls} onChange={v => set('persistence_polls', v)} limits="persistence_polls" />
           <NumberSetting label="Confirmation window (ms)" value={local.persistence_window_ms} onChange={v => set('persistence_window_ms', v)} limits="persistence_window_ms" />
@@ -149,6 +149,14 @@ export default function EngineSettings({ config, onSave, isSaving }) {
           <div className="flex items-center gap-2"><Switch checked={local.auto_execute} onCheckedChange={v => set('auto_execute', v)} /> <Label className="text-xs">Auto-execute best opportunity</Label></div>
           <div className="flex items-center gap-2"><Switch checked={local.dry_run_mode} onCheckedChange={v => set('dry_run_mode', v)} /> <Label className="text-xs">Dry-run mode (simulate, don't send)</Label></div>
         </div>
+        <div className="pt-2 border-t space-y-1">
+          <div className="flex items-center gap-2"><Switch checked={dynamic} onCheckedChange={v => set('dynamic_params', v)} /> <Label className="text-xs">Dynamic slippage and gas headroom</Label></div>
+          <p className="text-[10px] text-muted-foreground leading-snug">
+            {dynamic
+              ? `Computed per trade: ${slipCalm}–${slipBusy} bps slippage and ${multCalm.toFixed(2)}×–${multBusy.toFixed(2)}× gas, from the edge, hop count, live fees and measured latency. The two values above are the ceilings.`
+              : 'Off: the configured slippage and gas multiplier are used unchanged on every trade.'}
+          </p>
+        </div>
       </section>
 
       <DexLoadPanel local={local} set={set} />
@@ -162,10 +170,25 @@ export default function EngineSettings({ config, onSave, isSaving }) {
         {draftError && <p role="alert" className="text-xs text-destructive">{draftError}</p>}
       </section>
 
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button onClick={handleSave} disabled={isSaving}><Save className="w-3.5 h-3.5" /> {isSaving ? 'Saving…' : 'Save settings'}</Button>
-        <Button variant="outline" onClick={resetTunables}><RotateCcw className="w-3.5 h-3.5" /> Reset to defaults</Button>
+        <Button variant="outline" onClick={() => setConfirmReset(true)} disabled={isSaving}><RotateCcw className="w-3.5 h-3.5" /> Reset to defaults</Button>
       </div>
+
+      <AlertDialog open={confirmReset} onOpenChange={setConfirmReset}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Reset engine settings?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Hops, slippage, gas multiplier, scan cadence, confirmation, DEX selection, scan budget and execution flags go back to their defaults, in this browser and in your account. Your wallet, RPC endpoints, CDP credentials and deployed executors are kept.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={handleReset}>Reset</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/lib/AuthContext';
-import { CONFIG_MAPS, configStorageKey, mergeConfig } from '@/lib/configPersistence';
+import { CONFIG_MAPS, REPLACE_MAPS, configStorageKey, mergeConfig } from '@/lib/configPersistence';
 
 const readDraft = key => {
   try { return JSON.parse(localStorage.getItem(key) || '{}'); } catch { return {}; }
@@ -27,7 +27,9 @@ export default function useSettingsDraft(config, section) {
     for (const [field, value] of Object.entries(next)) {
       if (JSON.stringify(value) === JSON.stringify(config?.[field])) continue;
       changed[field] = CONFIG_MAPS.includes(field) && value && typeof value === 'object'
-        ? Object.fromEntries(Object.entries(value).filter(([chain, entry]) => JSON.stringify(entry) !== JSON.stringify(config?.[field]?.[chain]))) : value;
+        ? (REPLACE_MAPS.includes(field) ? value
+          : Object.fromEntries(Object.entries(value).filter(([chain, entry]) => JSON.stringify(entry) !== JSON.stringify(config?.[field]?.[chain]))))
+        : value;
     }
     retain(changed);
   };

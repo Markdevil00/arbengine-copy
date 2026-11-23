@@ -75,6 +75,9 @@ export function sanitizeConfig(input) {
   // pool liquidity, and any positive value the user chooses is accepted unchanged.
   const sizeCap = Number(c.max_trade_size_usd);
   c.max_trade_size_usd = Number.isFinite(sizeCap) && sizeCap > 0 ? sizeCap : 0;
+  // Dynamic trade parameters are opt-out: the configured slippage and gas multiplier stay
+  // the hard ceilings whether or not this is on.
+  c.dynamic_params = c.dynamic_params !== false;
   c.max_hops = clamp(Math.floor(Number(c.max_hops) || 4), 2, 4);
   c.slippage_tolerance_bps = clamp(Math.floor(Number(c.slippage_tolerance_bps) || 30), 1, 150);
   c.scan_interval_ms = clamp(Math.floor(Number(c.scan_interval_ms) || 3000), 2000, 60000);

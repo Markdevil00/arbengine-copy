@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '@/lib/AuthContext';
-import { loadUserConfig, persistUserConfig, readConfigCache, configStorageKey, invalidateConfigCache } from '@/lib/configPersistence';
+import { loadUserConfig, persistUserConfig, resetUserConfig, readConfigCache, configStorageKey, invalidateConfigCache } from '@/lib/configPersistence';
 
 export function useConfig() {
   const { user } = useAuth();
@@ -38,5 +38,15 @@ export function useConfig() {
       return result.ok;
     } finally { setSaving(false); }
   }, [user?.id]);
-  return { config, setConfig, loading, saving, error, save, reload: load };
+  const reset = useCallback(async () => {
+    if (!user) { setError('Sign in to reset settings.'); return false; }
+    setSaving(true);
+    try {
+      const result = await resetUserConfig(user.id);
+      setConfig(result.config);
+      setError(result.error);
+      return result.ok;
+    } finally { setSaving(false); }
+  }, [user?.id]);
+  return { config, setConfig, loading, saving, error, save, reset, reload: load };
 }

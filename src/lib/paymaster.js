@@ -14,6 +14,7 @@ import { validateCdpUrl, requirePolicyConfirmation } from '@/lib/cdpPolicy';
 import { signHash, eip191Hash, addressFromPriv } from '@/lib/secp256k1';
 import { normalizeAccountCalls, encodeAccountCalls, verifyAccountCalls } from '@/lib/accountCalls';
 import { INITIAL_GAS, applyGasEstimate, applyFinalPaymasterData, verifyFinalGas } from '@/lib/userOpGas';
+import { congestionFromFees, dynamicGasMultiplier } from '@/lib/dynamicParams';
 
 export const ENTRY_POINT = '0x5FF137D4b0FDCD49DcA30c7CF57E578a026d2789'; // v0.6
 export const ACCOUNT_FACTORY = '0x9406Cc6185a346906296840746125a0E44976454'; // SimpleAccountFactory v0.6
@@ -212,7 +213,11 @@ export async function prepareUserOperation({ config, chain = 'base', cdpUrl, rpc
   if (stub.maxPriorityFeePerGas) op.maxPriorityFeePerGas = qty(BigInt(stub.maxPriorityFeePerGas));
   await signCurrent(); // Stub data changes the hash; sign BEFORE trace simulation.
   const estimated = await rpc(endpoint, 'eth_estimateUserOperationGas', [rpcOp(op), ENTRY_POINT], 45000);
-  applyGasEstimate(op, estimated, config, deployed);
+  // Headroom follows the live fee market, capped by the user's own multiplier.
+  const headroom = dynamicGasMultiplier(config, {
+    hops: Number(config?.max_hops) || 4, congestion: congestionFromFees(fees),
+  });
+  applyGasEstimate(op, estimated, { ...config, gas_multiplier: headroom }, deployed);
   await signCurrent(); // Gas changes the hash; sign BEFORE requesting final sponsorship.
   const final = await rpc(endpoint, 'pm_getPaymasterData', params(), 45000);
   applyFinalPaymasterData(op, final);
