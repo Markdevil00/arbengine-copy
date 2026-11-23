@@ -65,6 +65,7 @@ export default function EngineSettings({ config, onSave, isSaving }) {
     persistence_polls: DEFAULT_CONFIG.persistence_polls,
     persistence_window_ms: DEFAULT_CONFIG.persistence_window_ms,
     persistence_retention_bps: DEFAULT_CONFIG.persistence_retention_bps,
+    max_trade_size_usd: DEFAULT_CONFIG.max_trade_size_usd,
     flash_loan_provider: DEFAULT_CONFIG.flash_loan_provider, auto_execute: DEFAULT_CONFIG.auto_execute,
     dry_run_mode: DEFAULT_CONFIG.dry_run_mode, dexes_enabled: DEFAULT_CONFIG.dexes_enabled,
     profit_destination_wallet: prev.profit_destination_wallet,
@@ -136,6 +137,13 @@ export default function EngineSettings({ config, onSave, isSaving }) {
               </SelectContent>
             </Select>
           </div>
+        </div>
+        <div className="space-y-1">
+          <Label className="text-xs flex items-center justify-between">Max trade size (USD) <span className="text-[10px] text-muted-foreground font-normal">{CONFIG_LIMITS.max_trade_size_usd.range}</span></Label>
+          <Input type="number" min={0} step={100} value={local.max_trade_size_usd ?? 0}
+            onChange={e => { const n = Number(e.target.value); set('max_trade_size_usd', e.target.value === '' || !Number.isFinite(n) || n < 0 ? 0 : n); }}
+            className="h-8 text-xs" />
+          <p className="text-[10px] text-muted-foreground leading-snug">{CONFIG_LIMITS.max_trade_size_usd.impact}</p>
         </div>
         <div className="flex flex-wrap items-center gap-4 pt-1">
           <div className="flex items-center gap-2"><Switch checked={local.auto_execute} onCheckedChange={v => set('auto_execute', v)} /> <Label className="text-xs">Auto-execute best opportunity</Label></div>

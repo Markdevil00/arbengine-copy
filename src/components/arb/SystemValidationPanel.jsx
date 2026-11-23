@@ -35,7 +35,7 @@ export default function SystemValidationPanel({ trades = [], scanResults = [], c
             <div>
               <h3 className="text-sm font-semibold">Engine validation</h3>
               <p className="text-[11px] text-muted-foreground">
-                Runs the shipped exact economics, settlement-plane timing and v0.7 encoding — not a mock.
+                Runs the shipped exact economics, settlement-plane timing and v0.6 encoding — not a mock.
               </p>
             </div>
           </div>

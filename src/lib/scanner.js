@@ -161,7 +161,11 @@ export async function scanChain(chain, config, log, options = {}) {
         });
         continue;
       }
-      const capUsd = borrowUsd * 0.95;
+      // Liquidity is the physical ceiling; the user's own max_trade_size_usd can lower it,
+      // never raise it, and 0 means no user cap at all.
+      const liquidityCap = borrowUsd * 0.95;
+      const userCap = Number(config.max_trade_size_usd) || 0;
+      const capUsd = userCap > 0 ? Math.min(liquidityCap, userCap) : liquidityCap;
       const warm = warmStartSizes(hint?.optimalSizeUsd, capUsd);
       // The remembered optimum is a hint, never a cage: the full grid always runs, so a
       // stale large optimum cannot hide a smaller size that now nets more.

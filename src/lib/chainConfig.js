@@ -227,6 +227,7 @@ export const DEFAULT_CONFIG = {
   flash_loan_provider: 'balancer',
   scan_interval_ms: 3000,
   gas_multiplier: 1.15,
+  max_trade_size_usd: 0,
   persistence_polls: 3,
   persistence_window_ms: 6000,
   persistence_retention_bps: 6000,

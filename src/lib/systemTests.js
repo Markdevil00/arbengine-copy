@@ -111,17 +111,20 @@ export function runSystemTests() {
     return 'explicit id wins, live entity used otherwise';
   }));
 
-  results.push(t('Legacy profit floors cannot come back', () => {
-    const c = sanitizeConfig({ min_profit_usd: 999, max_gas_cost_usd: 0.01, max_trade_size_usd: 10, sim_candidates_per_chain: 1, max_hops: 9, scan_interval_ms: 100, chains_enabled: [], chain_execution_modes: { base: 'bridged' } });
+  results.push(t('User trade-size ceiling survives; legacy floors cannot', () => {
+    const c = sanitizeConfig({ min_profit_usd: 999, max_gas_cost_usd: 0.01, max_trade_size_usd: 250000, sim_candidates_per_chain: 1, max_hops: 9, scan_interval_ms: 100, chains_enabled: [], chain_execution_modes: { base: 'bridged' } });
     assert(c.min_profit_usd === undefined, 'min profit must be removed');
     assert(c.max_gas_cost_usd === undefined, 'gas ceiling must be removed');
-    assert(c.max_trade_size_usd === undefined, 'size ceiling must be removed');
+    assert(c.max_trade_size_usd === 250000, `user size ceiling must be kept uncapped, got ${c.max_trade_size_usd}`);
+    assert(sanitizeConfig({ max_trade_size_usd: 0 }).max_trade_size_usd === 0, '0 must mean no cap');
+    assert(sanitizeConfig({ max_trade_size_usd: 0.25 }).max_trade_size_usd === 0.25, 'small user caps must survive');
+    assert(sanitizeConfig({ max_trade_size_usd: -5 }).max_trade_size_usd === 0, 'negative caps fall back to no cap');
     assert(c.sim_candidates_per_chain === undefined, 'candidate cap must be removed');
     assert(c.max_hops === 4, `max_hops clamp failed: ${c.max_hops}`);
     assert(c.scan_interval_ms === 2000, `interval clamp failed: ${c.scan_interval_ms}`);
     assert(c.chain_execution_modes.base === undefined, 'bridged mode must be dropped');
     assert(c.chains_enabled.length === 1 && c.chains_enabled[0] === 'base', 'empty chains must fall back to base');
-    return 'profit floor, gas ceiling, size ceiling, candidate cap and bridged mode are gone.';
+    return 'user size ceiling preserved at any value; profit floor, gas ceiling, candidate cap and bridged mode gone.';
   }));
 
   // ── Cycle graph ──────────────────────────────────────────────────────────

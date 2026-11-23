@@ -23,6 +23,10 @@ export const CONFIG_LIMITS = {
     min: 1.0, max: 3.0, step: 0.05, recommended: 1.15, range: '1.0× – 3.0×',
     impact: 'Headroom on the gas estimate for reporting and the direct-EOA path. It never changes a sponsored trade net.',
   },
+  max_trade_size_usd: {
+    min: 0, max: Infinity, step: 100, recommended: 0, range: '0 = no cap',
+    impact: 'Your own ceiling on the flash-loaned notional. 0 lets the sweep run to the pool liquidity ceiling; any other value caps it. The app imposes no maximum.',
+  },
   persistence_polls: {
     min: 1, max: 10, step: 1, recommended: 3, range: '1 – 10 polls',
     impact: 'Independent polls a divergence must survive before the route is sized and made executable.',
@@ -66,8 +70,11 @@ export function sanitizeConfig(input) {
   // a threshold on the engine.
   delete c.min_profit_usd;
   delete c.max_gas_cost_usd;
-  delete c.max_trade_size_usd;
   delete c.sim_candidates_per_chain;
+  // The user's own trade-size ceiling is a setting, not a guardrail: 0 means no cap beyond
+  // pool liquidity, and any positive value the user chooses is accepted unchanged.
+  const sizeCap = Number(c.max_trade_size_usd);
+  c.max_trade_size_usd = Number.isFinite(sizeCap) && sizeCap > 0 ? sizeCap : 0;
   c.max_hops = clamp(Math.floor(Number(c.max_hops) || 4), 2, 4);
   c.slippage_tolerance_bps = clamp(Math.floor(Number(c.slippage_tolerance_bps) || 30), 1, 150);
   c.scan_interval_ms = clamp(Math.floor(Number(c.scan_interval_ms) || 3000), 2000, 60000);

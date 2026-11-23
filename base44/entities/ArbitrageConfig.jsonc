@@ -52,6 +52,12 @@
       "minimum": 1,
       "maximum": 3
     },
+    "max_trade_size_usd": {
+      "type": "number",
+      "default": 0,
+      "minimum": 0,
+      "description": "The user's own ceiling on the flash-loaned notional. 0 means no cap beyond pool liquidity; there is no app-imposed maximum."
+    },
     "persistence_polls": {
       "type": "number",
       "default": 3,
@@ -311,7 +317,7 @@
           "type": "string"
         }
       },
-      "description": "Paymaster/bundler endpoint per chain (ERC-4337 v0.7)."
+      "description": "Paymaster/bundler endpoint per chain (ERC-4337 v0.6)."
     },
     "cdp_policy_id": {
       "type": "string",
