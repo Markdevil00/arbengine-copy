@@ -27,6 +27,7 @@ import MicroProfitAudit from '@/components/arb/MicroProfitAudit';
 import { auditMicroProfit } from '@/lib/microProfit';
 import OptimizerPanel from '@/components/arb/OptimizerPanel';
 import LiveProfitChart from '@/components/arb/LiveProfitChart';
+import ProfitSpectrumChart from '@/components/arb/ProfitSpectrumChart';
 import RouterVisualization from '@/components/arb/RouterVisualization';
 import BuilderPlusWizard from '@/components/arb/BuilderPlusWizard';
 import { Badge } from '@/components/ui/badge';
@@ -123,6 +124,7 @@ export default function Dashboard() {
         <EngineStatus running={engine.running} scanning={engine.scanning} cycle={engine.history[0]?.cycle || 0} results={engine.results} />
         <RevenueProjector opportunities={engine.opportunities} candidates={allCandidates} config={config} history={engine.history} />
         <LiveProfitChart candidates={allCandidates} />
+        <ProfitSpectrumChart trades={trades} />
         <PrerequisitesChecklist config={config} signer={signer} results={engine.results} />
 
         <Tabs defaultValue="candidates" className="space-y-4">

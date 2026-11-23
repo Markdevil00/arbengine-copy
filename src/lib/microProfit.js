@@ -6,7 +6,7 @@ import { USD_SCALE, usdUnits, unitsToNumber, formatUsd } from './precise';
 // $0.01 in 1e-12 USD units.
 export const SUB_CENT_UNITS = USD_SCALE / 100n;
 
-function exactNetUnits(trade) {
+export function exactNetUnits(trade) {
   if (trade?.net_profit_usd_exact != null && trade.net_profit_usd_exact !== '') return usdUnits(trade.net_profit_usd_exact);
   if (trade?.profit_usd_exact != null && trade.profit_usd_exact !== '') return usdUnits(trade.profit_usd_exact);
   return usdUnits(trade?.net_profit_usd ?? trade?.profit_usd ?? 0);

@@ -9,6 +9,7 @@ import { estimateGasForRoute, txBytes } from './gas';
 import { hasSponsor, cdpUrlFor, cdpProjectId, CDP_ENTITY_ID_LIVE } from './freeTier';
 import executionEncodingTests from '@/lib/executionEncodingTests';
 import { auditMicroProfit } from './microProfit';
+import { profitSpectrum } from './profitSpectrum';
 import { nextSizeOptimum } from './optimizer';
 
 const t = (name, fn) => {
@@ -209,6 +210,26 @@ export function runSystemTests() {
     s = { ...s, ...nextSizeOptimum(s, 0.002, 20) };
     assert(s.optimalSizeUsd === 20, `optimum should follow the regime, got ${s.optimalSizeUsd}`);
     return 'decayed record lets a smaller size take over after two observations';
+  }));
+
+  results.push(t('Net-profit spectrum bands every positive fill', () => {
+    const s = profitSpectrum([
+      { status: 'success', net_profit_usd_exact: '0.004000000000' },
+      { status: 'success', net_profit_usd_exact: '0.010000000000' },
+      { status: 'success', net_profit_usd_exact: '0.500000000000' },
+      { status: 'success', net_profit_usd_exact: '150.000000000000' },
+      { status: 'success', net_profit_usd_exact: '0.000000000000' },
+      { status: 'failed', net_profit_usd_exact: '5.000000000000' },
+    ]);
+    assert(s.settled === 5, `settled ${s.settled}`);
+    assert(s.positive === 4 && s.zeroOrLoss === 1, `positive ${s.positive}, zeroOrLoss ${s.zeroOrLoss}`);
+    const byId = Object.fromEntries(s.bands.map(b => [b.id, b]));
+    assert(byId.sub_cent.count === 1, 'sub-cent band must hold the $0.004 fill');
+    assert(byId.cents.count === 1, 'the $0.01 boundary belongs to the cents band');
+    assert(byId.under_1.count === 1 && byId.high.count === 1, 'mid and high bands must fill');
+    assert(Math.abs(s.positiveUsd - 150.514) < 1e-9, `total ${s.positiveUsd}`);
+    assert(s.largestUsd === 150, `largest ${s.largestUsd}`);
+    return '4 positive fills across 4 bands; zero excluded, failed ignored.';
   }));
 
   for (const [name, check] of executionEncodingTests()) results.push(t(name, check));
