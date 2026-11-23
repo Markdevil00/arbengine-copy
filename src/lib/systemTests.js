@@ -24,7 +24,7 @@ import {
   cooldownKey, cooldownEntry, resetCooldowns, isOnChainFailure,
 } from './routeCooldown';
 import { reversionInfluence, warmStartInfluence, planeInfluence } from './optimizerInfluence';
-import { dynamicSlippageBps, dynamicGasMultiplier, dynamicGasLimit, congestionIndex, congestionFromFees } from './dynamicParams';
+import { dynamicSlippageBps, dynamicGasMultiplier, dynamicGasLimit, congestionIndex, congestionFromFees, gasCeilingError } from './dynamicParams';
 import { CEILING_PROFILES, CEILING_PROFILE_IDS, profileSettings, matchCeilingProfile } from './ceilingProfiles';
 
 const t = (name, fn) => {
@@ -388,6 +388,15 @@ export function runSystemTests() {
     const fits = dynamicGasLimit(heavy, balanced, { hops: 4, congestion: 0.5 });
     assert(!fits.overCeiling && fits.gasLimit <= balanced.max_gas_limit, `balanced must fit ${fits.gasLimit}`);
     return `micro refuses ${refused.gasLimit.toLocaleString()} > ${micro.max_gas_limit.toLocaleString()}; balanced fits`;
+  }));
+
+  results.push(t('The ceiling refusal reports gas even when it arrives as a BigInt', () => {
+    const message = gasCeilingError(1234567n, 1000000);
+    assert(/1,234,567/.test(message), `BigInt gas must be named, got "${message}"`);
+    assert(/1,000,000/.test(message), 'the ceiling must be named');
+    assert(/above your/.test(message), 'the refusal must stay readable');
+    assert(/2,000/.test(gasCeilingError(2000, 1000, 'base')), 'a plain number must still format');
+    return 'BigInt and number ceilings both produce the readable refusal';
   }));
 
   // ── Detection stays alive on small edges and cannot starve itself ─────────
