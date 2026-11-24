@@ -114,6 +114,8 @@ export async function executeTrade({ candidate, config, signer, addLog }) {
       config, chain: candidate.chain, cdpUrl: cdpEndpoint(config, candidate.chain), rpcUrl,
       owner: signer.address, ownerPriv: signer.priv,
       calls, chainId: cc.id, addLog,
+      // A trade is the only operation the max-gas ceiling governs.
+      enforceGasCeiling: true,
     });
   }
   addLog?.('success', `Trade sent: ${txHash}`);

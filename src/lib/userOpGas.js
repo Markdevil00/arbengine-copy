@@ -25,7 +25,11 @@ export function applyGasEstimate(op, estimated, config, deployed) {
     const estimate = positive(estimated[field], field);
     const buffered = (estimate * multiplier + 999n) / 1000n;
     // An undeployed account also pays for its factory deployment inside verification gas.
-    const floor = field === 'verificationGasLimit' && !deployed ? DEPLOY_VERIFICATION_GAS : MIN_GAS[field];
+    const raw = field === 'verificationGasLimit' && !deployed ? DEPLOY_VERIFICATION_GAS : MIN_GAS[field];
+    // The app's own minimum must never exceed the user's ceiling: the floor is a safety
+    // margin, not a reason to refuse. The bundler's measured estimate still decides.
+    const ceiling = BigInt(Math.max(0, Math.floor(Number(config?.max_gas_limit) || 0)));
+    const floor = field === 'callGasLimit' && ceiling > 0n && raw > ceiling ? ceiling : raw;
     op[field] = qty(max(floor, buffered));
   }
 }

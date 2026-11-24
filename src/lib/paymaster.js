@@ -170,7 +170,7 @@ async function feeData(rpcUrl, bundlerUrl) {
 }
 
 // Build and sign without submitting. Only preview may omit the local policy acknowledgement.
-export async function prepareUserOperation({ config, chain = 'base', cdpUrl, rpcUrl, owner, ownerPriv, target, callData, calls, value = 0n, chainId = 8453, addLog, preview = false }) {
+export async function prepareUserOperation({ config, chain = 'base', cdpUrl, rpcUrl, owner, ownerPriv, target, callData, calls, value = 0n, chainId = 8453, addLog, preview = false, enforceGasCeiling = false }) {
   if (!SUPPORTED_CHAINS.includes(chain)) throw new Error(`${chain} is not a supported execution chain.`);
   if (CHAINS[chain]?.id !== chainId) throw new Error('The selected chain and its network id do not match.');
   requireAddress(owner, 'Signer');
@@ -218,11 +218,13 @@ export async function prepareUserOperation({ config, chain = 'base', cdpUrl, rpc
     hops: Number(config?.max_hops) || 4, congestion: congestionFromFees(fees),
   });
   applyGasEstimate(op, estimated, { ...config, gas_multiplier: headroom }, deployed);
-  // The user's max-gas ceiling: refuse before sponsorship rather than send a route that
-  // cannot fit under it.
+  // The max-gas ceiling budgets a TRADE route. Provisioning, settings and deployment
+  // operations are never measured against it, so a launch can never be statically blocked
+  // by a ceiling that was meant for trade sizes. Only a trade opts in, and the comparison
+  // stays exact.
   const gasCeiling = Math.max(0, Math.floor(Number(config?.max_gas_limit) || 0));
-  if (gasCeiling > 0 && BigInt(op.callGasLimit) > BigInt(gasCeiling)) {
-    throw new Error(gasCeilingError(BigInt(op.callGasLimit), gasCeiling));
+  if (enforceGasCeiling && gasCeiling > 0 && BigInt(op.callGasLimit) > BigInt(gasCeiling)) {
+    throw new Error(gasCeilingError(op.callGasLimit, gasCeiling, chain));
   }
   await signCurrent(); // Gas changes the hash; sign BEFORE requesting final sponsorship.
   const final = await rpc(endpoint, 'pm_getPaymasterData', params(), 45000);

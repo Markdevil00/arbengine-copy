@@ -24,7 +24,8 @@ import {
   cooldownKey, cooldownEntry, resetCooldowns, isOnChainFailure,
 } from './routeCooldown';
 import { reversionInfluence, warmStartInfluence, planeInfluence } from './optimizerInfluence';
-import { dynamicSlippageBps, dynamicGasMultiplier, dynamicGasLimit, congestionIndex, congestionFromFees } from './dynamicParams';
+import { dynamicSlippageBps, dynamicGasMultiplier, dynamicGasLimit, congestionIndex, congestionFromFees, gasCeilingError } from './dynamicParams';
+import { applyGasEstimate } from './userOpGas';
 import { CEILING_PROFILES, CEILING_PROFILE_IDS, profileSettings, matchCeilingProfile } from './ceilingProfiles';
 
 const t = (name, fn) => {
@@ -388,6 +389,19 @@ export function runSystemTests() {
     const fits = dynamicGasLimit(heavy, balanced, { hops: 4, congestion: 0.5 });
     assert(!fits.overCeiling && fits.gasLimit <= balanced.max_gas_limit, `balanced must fit ${fits.gasLimit}`);
     return `micro refuses ${refused.gasLimit.toLocaleString()} > ${micro.max_gas_limit.toLocaleString()}; balanced fits`;
+  }));
+
+  results.push(t('A gas ceiling formats exactly and never trips on the app floor', () => {
+    const msg = gasCeilingError(2500000n, 1000000, 'base');
+    assert(msg.includes('2,500,000') && msg.includes('1,000,000') && msg.includes('base'), msg);
+    assert(gasCeilingError(834440.4, 500000).includes('834,441'), 'a numeric requirement must still round up');
+    const light = { callGasLimit: '0x0' };
+    applyGasEstimate(light, { callGasLimit: '0x30d40', verificationGasLimit: '0x2710', preVerificationGas: '0x5208' }, { max_gas_limit: 1000000, gas_multiplier: 1.15 }, true);
+    assert(BigInt(light.callGasLimit) === 1000000n, `the floor pushed call gas to ${BigInt(light.callGasLimit)}, above the ceiling`);
+    const heavy = { callGasLimit: '0x0' };
+    applyGasEstimate(heavy, { callGasLimit: '0xf4240' }, { max_gas_limit: 1000000, gas_multiplier: 1.15 }, true);
+    assert(BigInt(heavy.callGasLimit) === 1150000n, `a measured 1,000,000 must buffer to 1,150,000, got ${BigInt(heavy.callGasLimit)}`);
+    return 'BigInt and numeric requirements format; the 2M floor yields to a 1M ceiling; a measured 1M still buffers to 1.15M';
   }));
 
   // ── Detection stays alive on small edges and cannot starve itself ─────────

@@ -57,6 +57,12 @@ export function dynamicGasLimit(baseGas, config = {}, params = {}) {
   return { multiplier, gasLimit, ceiling, overCeiling: ceiling > 0 && gasLimit > ceiling };
 }
 
+// Gas amounts arrive as BigInt on the sponsored path and as numbers on the EOA path; both
+// must format, and neither may be coerced implicitly (that throws on a BigInt).
+const gasText = (value) => {
+  try { return BigInt(value).toLocaleString('en-US'); } catch { return Math.ceil(Number(value) || 0).toLocaleString('en-US'); }
+};
+
 export function gasCeilingError(gasLimit, ceiling, chain) {
-  return `Route needs ${Math.ceil(gasLimit).toLocaleString('en-US')} gas, above your ${Number(ceiling).toLocaleString('en-US')} max-gas ceiling${chain ? ` on ${chain}` : ''}. Raise the ceiling in Engine settings or use a shorter route.`;
+  return `Route needs ${gasText(gasLimit)} gas, above your ${gasText(ceiling)} max-gas ceiling${chain ? ` on ${chain}` : ''}. Raise the ceiling in Engine settings or use a shorter route.`;
 }
