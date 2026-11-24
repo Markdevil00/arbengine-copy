@@ -57,10 +57,6 @@ export function dynamicGasLimit(baseGas, config = {}, params = {}) {
   return { multiplier, gasLimit, ceiling, overCeiling: ceiling > 0 && gasLimit > ceiling };
 }
 
-// Called with a BigInt from the sponsorship path and a number from the EOA path, so the
-// value is narrowed before any Math call: Math on a BigInt throws a TypeError and would
-// replace the real refusal with "Cannot convert a BigInt value to a number".
 export function gasCeilingError(gasLimit, ceiling, chain) {
-  const needed = Math.ceil(Number(gasLimit));
-  return `Route needs ${needed.toLocaleString('en-US')} gas, above your ${Number(ceiling).toLocaleString('en-US')} max-gas ceiling${chain ? ` on ${chain}` : ''}. Raise the ceiling in Engine settings or use a shorter route.`;
+  return `Route needs ${Math.ceil(gasLimit).toLocaleString('en-US')} gas, above your ${Number(ceiling).toLocaleString('en-US')} max-gas ceiling${chain ? ` on ${chain}` : ''}. Raise the ceiling in Engine settings or use a shorter route.`;
 }

@@ -221,11 +221,8 @@ export async function prepareUserOperation({ config, chain = 'base', cdpUrl, rpc
   // The user's max-gas ceiling: refuse before sponsorship rather than send a route that
   // cannot fit under it.
   const gasCeiling = Math.max(0, Math.floor(Number(config?.max_gas_limit) || 0));
-  // Only an estimated call gas is a requirement: when the bundler omits the field the op
-  // keeps its initial budget, and measuring that placeholder against the ceiling refused
-  // calls that were never priced (a settings op needs ~50k, not 5M).
-  if (gasCeiling > 0 && estimated?.callGasLimit != null && BigInt(op.callGasLimit) > BigInt(gasCeiling)) {
-    throw new Error(gasCeilingError(op.callGasLimit, gasCeiling));
+  if (gasCeiling > 0 && BigInt(op.callGasLimit) > BigInt(gasCeiling)) {
+    throw new Error(gasCeilingError(BigInt(op.callGasLimit), gasCeiling));
   }
   await signCurrent(); // Gas changes the hash; sign BEFORE requesting final sponsorship.
   const final = await rpc(endpoint, 'pm_getPaymasterData', params(), 45000);
