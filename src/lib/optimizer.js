@@ -8,7 +8,7 @@
 const KEY = 'arb_optimizer_v4';
 const EWMA_ALPHA = 0.35;
 const WARM_FACTOR = 3;
-const SIZE_CLAMP_LO = 1;
+const SIZE_CLAMP_LO = 0.01;
 const MIN_WARM_SIZES = 5;
 
 function load() {

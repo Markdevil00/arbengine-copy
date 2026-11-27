@@ -75,13 +75,18 @@ export default function CdpSetupWizard({ config, signer, onSave, addLog }) {
     let okCount = 0;
     let failCount = 0;
     try {
+      // Every enabled chain is launched, not only the ones whose endpoint validated: a chain
+      // with a saved bundler deploys through the smart account, and a chain without one
+      // deploys from the signer EOA, which pays that chain's gas. Same CREATE2 factory, same
+      // salt and the same bytecode on every chain.
       const firstChain = enabled.find(c => validated[c]);
-      if (!firstChain) { setDeploying(false); return; }
-      const addr = await getSmartAccountAddress(config.rpc_urls[firstChain], signer.address);
-      audit('cdp_account_compute', { message: `Smart account computed: ${addr}`, result: 'success' });
+      if (firstChain) {
+        const addr = await getSmartAccountAddress(config.rpc_urls[firstChain], signer.address);
+        audit('cdp_account_compute', { message: `Smart account computed: ${addr}`, result: 'success' });
+      }
       const { bytecode } = await compileContract();
       for (const chain of enabled) {
-        if (!validated[chain] || config?.executor_contracts?.[chain]) continue;
+        if (config?.executor_contracts?.[chain]) continue;
         try {
           const deployedAddr = await deployExecutor({ chain, config: updatedConfig, signer, bytecode, addLog });
           setDeployed(prev => ({ ...prev, [chain]: deployedAddr }));

@@ -155,6 +155,22 @@ export default function EngineSettings({ config, onSave, onReset, isSaving }) {
         </div>
       </section>
 
+      <section className="p-4 rounded-lg border bg-card space-y-3">
+        <div>
+          <h3 className="text-sm font-semibold">Scan & sizing</h3>
+          <p className="text-[10px] text-muted-foreground leading-snug">Every budget the scanner uses: the smallest notional it will size, the size of the discovery quote, and how much work one cycle spends per chain. Each is clamped to the range the engine can survive, so your value is used right up to that limit.</p>
+        </div>
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <NumberSetting label="Minimum trade size (USD)" value={local.min_trade_size_usd} onChange={v => set('min_trade_size_usd', v)} limits="min_trade_size_usd" />
+          <NumberSetting label="Discovery quote size (USD)" value={local.probe_size_usd} onChange={v => set('probe_size_usd', v)} limits="probe_size_usd" />
+          <NumberSetting label="Size grid points" value={local.size_grid_points} onChange={v => set('size_grid_points', v)} limits="size_grid_points" />
+          <NumberSetting label="Loops verified per chain" value={local.verify_limit} onChange={v => set('verify_limit', v)} limits="verify_limit" />
+          <NumberSetting label="Routes sized per chain" value={local.max_plans_per_chain} onChange={v => set('max_plans_per_chain', v)} limits="max_plans_per_chain" />
+          <NumberSetting label="Price cache (ms)" value={local.price_cache_ms} onChange={v => set('price_cache_ms', v)} limits="price_cache_ms" />
+          <NumberSetting label="Skip dead pools (ms)" value={local.dead_pool_ttl_ms} onChange={v => set('dead_pool_ttl_ms', v)} limits="dead_pool_ttl_ms" />
+        </div>
+      </section>
+
       <DexLoadPanel local={local} set={set} />
 
       <section className="p-4 rounded-lg border bg-card space-y-2">

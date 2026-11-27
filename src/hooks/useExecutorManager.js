@@ -4,7 +4,7 @@ import { rpc, isContract } from '@/lib/rpcProvider';
 import { getMergedTokens, verifyToken, addCustomToken, removeCustomToken } from '@/lib/tokenProvisioning';
 import { audit } from '@/lib/auditLog';
 import { getSmartAccountAddress } from '@/lib/paymaster';
-import { isWalletAddress, policyConfirmed } from '@/lib/cdpPolicy';
+import { isWalletAddress, policyConfirmed, isCdpEndpoint } from '@/lib/cdpPolicy';
 import { executesOnChain, chainMode, paymasterUrl, EXECUTION_MODE_LABELS } from '@/lib/chainExecution';
 import { selector } from '@/lib/abi';
 
@@ -75,11 +75,18 @@ async function checkChain(chain, config, signer) {
       }
     } catch { /* The checklist remains pending; submission cannot bypass it. */ }
   }
-  const policyOk = direct ? true : (!!account && policyConfirmed(config, chain, account, execAddr));
+  // Only a CDP-hosted endpoint has a CDP policy to acknowledge locally. Pimlico, Alchemy and
+  // any other bundler govern sponsorship in their own dashboard.
+  const needsPolicy = !direct && isCdpEndpoint(cdpUrl);
+  const policyOk = !needsPolicy || (!!account && policyConfirmed(config, chain, account, execAddr));
   checks.steps.push({
-    id: 'policy', label: direct ? 'No sponsorship policy needed' : 'User-confirmed CDP allowlist',
+    id: 'policy', label: direct || !needsPolicy ? 'No CDP policy needed' : 'User-confirmed CDP allowlist',
     status: policyOk ? 'pass' : 'pending',
-    detail: direct ? 'Direct EOA execution is atomic and needs no paymaster policy' : policyOk ? 'Acknowledged by user; independently checked by CDP' : 'Allowlist and confirm the smart account and target contracts',
+    detail: direct
+      ? 'Direct EOA execution is atomic and needs no paymaster policy'
+      : !needsPolicy
+        ? 'Your own bundler governs sponsorship; no CDP policy to acknowledge'
+        : policyOk ? 'Acknowledged by user; independently checked by CDP' : 'Allowlist and confirm the smart account and target contracts',
   });
   checks.steps.push({
     id: 'account', label: direct ? 'Signer EOA authorized' : 'Smart account authorized',

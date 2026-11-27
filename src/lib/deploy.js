@@ -2,15 +2,21 @@
 // EOA on chains where the user chose Direct EOA. Both paths use the same canonical
 // CREATE2 factory address, so a launch is verifiable and predictable on every chain.
 import { strip, kek } from './abi';
-import { keccak_256 } from 'js-sha3';
 import { CHAINS } from './chainConfig';
 import { rpc, isContract, getTxReceipt, getNonce, estimateGas } from './rpcProvider';
 import { encodeConstructorArgs } from './executorAbi';
 import { submitSponsoredCall, getSmartAccountAddress, CREATE2_PROXY } from './paymaster';
 import { cdpEndpoint, isWalletAddress } from '@/lib/cdpPolicy';
-import { chainMode } from '@/lib/chainExecution';
+import { chainMode, paymasterUrl } from '@/lib/chainExecution';
 import { sendAndWait } from '@/lib/tx';
 import { loadArtifact } from './contracts/artifact';
+
+// One launch salt and one CREATE2 factory on every chain, with identical bytecode. A
+// chain's executor address differs only because its flash-loan providers do, since the
+// constructor takes that chain's own pools — nothing about the launch itself is
+// chain-specific, so Base, Arbitrum, Polygon, BSC and the rest share the same recipe.
+export const LAUNCH_SALT = '0x' + '0'.repeat(63) + '1';
+export const launchSalt = () => LAUNCH_SALT;
 
 // Returns the precompiled, integrity-checked ArbExecutor build (no in-browser compile needed).
 export function compileContract() {
@@ -25,10 +31,6 @@ export async function predictCreate2Address(rpcUrl, owner, aavePool, balancerVau
   return '0x' + kek(raw).slice(-40);
 }
 
-export function launchSalt(chain, owner) {
-  return '0x' + keccak_256(`${strip(owner)}:${CHAINS[chain]?.id || 0}:arb-executor`);
-}
-
 async function feeData(rpcUrl) {
   let tip = 1000000n;
   try { tip = BigInt(await rpc(rpcUrl, 'eth_maxPriorityFeePerGas', [])); } catch { /* default tip */ }
@@ -39,7 +41,7 @@ async function feeData(rpcUrl) {
 }
 
 export async function deployViaCdp({ config, chain = 'base', cdpUrl, rpcUrl, owner, ownerPriv, bytecode, aavePool, balancerVault, profitReceiver, addLog, chainId = 8453 }) {
-  const salt = '0x' + '0'.repeat(63) + '1';
+  const salt = LAUNCH_SALT;
   const account = await getSmartAccountAddress(rpcUrl, owner);
   const predicted = await predictCreate2Address(rpcUrl, account, aavePool, balancerVault, profitReceiver, bytecode, salt);
   if (await isContract(rpcUrl, predicted)) {
@@ -66,7 +68,7 @@ export async function deployViaEoa({ chain, config, signer, bytecode, aavePool, 
   const cc = CHAINS[chain];
   const rpcUrl = config.rpc_urls[chain];
   const owner = signer.address;
-  const salt = launchSalt(chain, owner);
+  const salt = LAUNCH_SALT;
   const predicted = await predictCreate2Address(rpcUrl, owner, aavePool, balancerVault, profitReceiver, bytecode, salt);
   if (await isContract(rpcUrl, predicted)) {
     addLog?.('info', `Executor already launched at ${predicted}`);
@@ -101,14 +103,20 @@ export async function deployExecutor({ chain, config, signer, bytecode, addLog }
   const profitReceiver = config.profit_destination_wallet;
   if (!isWalletAddress(profitReceiver)) throw new Error('Save a valid profit destination wallet before deploying.');
 
-  if (chainMode(config, chain) === 'direct_eoa') {
+  // A launch is never blocked by a missing sponsorship endpoint: a chain with its own
+  // bundler (CDP, Pimlico, Alchemy, any ERC-4337 provider) deploys through the smart
+  // account, and a chain without one deploys straight from the signer EOA, which pays that
+  // chain's gas. Same CREATE2 factory, same salt, same bytecode on every chain.
+  const endpoint = paymasterUrl(config, chain);
+  const sponsored = chainMode(config, chain) !== 'direct_eoa' && !!endpoint;
+  if (!sponsored) {
+    if (!signer) throw new Error(`Unlock the signer to launch ${CHAINS[chain]?.name || chain}: no bundler endpoint is saved for it, so the signer EOA pays that chain's gas.`);
     const out = await deployViaEoa({ chain, config, signer, bytecode, aavePool: aave, balancerVault: bal, profitReceiver, addLog });
     return out.address;
   }
 
-  const cdpUrl = cdpEndpoint(config, chain);
   return deployViaCdp({
-    config, chain, cdpUrl, rpcUrl, owner: signer.address, ownerPriv: signer.priv,
+    config, chain, cdpUrl: cdpEndpoint(config, chain), rpcUrl, owner: signer.address, ownerPriv: signer.priv,
     bytecode, aavePool: aave, balancerVault: bal, profitReceiver, addLog, chainId: cc.id,
   });
 }

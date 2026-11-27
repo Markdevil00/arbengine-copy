@@ -3,50 +3,45 @@
 // signer EOA owns the executor and holds native gas.
 import { rpc, getNonce, getTxReceipt } from './rpcProvider';
 import { signHash } from './secp256k1';
-import { strip } from './abi';
+import { strip, kek } from './abi';
 
-function encInt(n) {
-  const v = BigInt(n);
-  if (v === 0n) return '';
-  const h = v.toString(16);
-  return h.length % 2 ? '0' + h : h;
-}
-function encBytes(b) {
-  const s = strip(b);
-  if (s === '') return '';
-  return s;
-}
+// Canonical RLP: a single byte below 0x80 encodes as itself, every other string is
+// length-prefixed, and an integer is its minimal big-endian byte string. A non-canonical
+// encoding (or an odd-length integer) is what a node reports as an invalid hex string.
 function encLen(n) {
   if (n < 56) return (0x80 + n).toString(16).padStart(2, '0');
   const h = n.toString(16);
   const lp = h.length % 2 ? '0' + h : h;
   return (0xb7 + lp.length / 2).toString(16).padStart(2, '0') + lp;
 }
+function encBytes(hex) {
+  const s = strip(hex);
+  if (!s) return '80';
+  if (s.length === 2 && parseInt(s, 16) < 0x80) return s;
+  return encLen(s.length / 2) + s;
+}
+function encInt(v) {
+  const n = BigInt(v);
+  if (n === 0n) return '80';
+  let h = n.toString(16);
+  if (h.length % 2) h = '0' + h;
+  return encBytes(h);
+}
 function rlp(item) {
   if (item === null || item === undefined) return '80';
-  if (typeof item === 'string') {
-    const s = strip(item);
-    if (s.length === 0) return '80';
-    if (s.length / 2 === 1 && parseInt(s, 16) < 0x80) return s;
-    return encLen(s.length / 2) + s;
-  }
-  if (typeof item === 'bigint' || typeof item === 'number') {
-    const v = BigInt(item);
-    if (v === 0n) return '80';
-    const h = v.toString(16);
-    return encLen(h.length / 2) + h;
-  }
+  if (typeof item === 'bigint' || typeof item === 'number') return encInt(item);
   if (Array.isArray(item)) {
-    let body = '';
-    for (const i of item) body += rlp(i);
+    const body = item.map(rlp).join('');
     return encLen(body.length / 2) + body;
   }
-  throw new Error('rlp: bad item');
+  return encBytes(item);
 }
 
+// EIP-1559 (type 0x02). The signing payload AND the broadcast envelope both carry the 0x02
+// type byte, and yParity is 0/1 — never a legacy v (27/28 or 35 + 2·chainId). Without the
+// type byte the node decodes the payload as a legacy transaction and rejects it outright.
 export async function signEIP1559(priv, tx, chainId) {
-  const unsigned = [
-    chainId,
+  const body = [
     tx.nonce,
     tx.maxPriorityFeePerGas,
     tx.maxFeePerGas,
@@ -56,25 +51,9 @@ export async function signEIP1559(priv, tx, chainId) {
     tx.data || '0x',
     [],
   ];
-  const hash = '0x' + rlp(unsigned);
-  const { keccak_256 } = await import('js-sha3');
-  const digest = '0x' + keccak_256(strip(hash));
+  const digest = '0x' + kek('02' + rlp([chainId, ...body]));
   const sig = await signHash(priv, digest);
-  const v = sig.v + 35 + 2 * chainId;
-  const signed = [
-    tx.nonce,
-    tx.maxPriorityFeePerGas,
-    tx.maxFeePerGas,
-    tx.gasLimit,
-    tx.to,
-    tx.value || 0n,
-    tx.data || '0x',
-    [],
-    v,
-    sig.r,
-    sig.s,
-  ];
-  return '0x' + rlp(signed);
+  return '0x02' + rlp([...body, sig.v, sig.r, sig.s]);
 }
 
 export async function sendSignedTx(rpcUrl, priv, tx, chainId) {

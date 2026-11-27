@@ -32,8 +32,8 @@ export default function OptimizerPanel({ state }) {
             <div className="flex-1 grid grid-cols-5 gap-1 text-[10px] text-muted-foreground">
               <span>Spread <span className="font-mono text-foreground">{(c.ewma || 0).toFixed(1)}bps</span></span>
               <span>Net EWMA <span className={`font-mono ${(c.profitEwma || 0) > 0 ? 'text-emerald-500' : 'text-muted-foreground'}`}>${(c.profitEwma || 0).toFixed(4)}</span></span>
-              <span>Cadence <span className="font-mono text-foreground">1/{c.cadence}</span></span>
-              <span>Budget <span className="font-mono text-foreground">{c.budget}</span></span>
+              <span>Scans <span className="font-mono text-foreground">{c.scans || 0}</span></span>
+              <span>Failures <span className={`font-mono ${(c.failures || 0) > 0 ? 'text-rose-400' : 'text-foreground'}`}>{c.failures || 0}</span></span>
               <span>Routes <span className="font-mono text-foreground">{c.promotedRoutes || 0}↑</span></span>
             </div>
           </div>

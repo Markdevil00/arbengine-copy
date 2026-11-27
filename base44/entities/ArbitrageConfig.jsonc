@@ -81,6 +81,55 @@
       "minimum": 0,
       "description": "The user's own ceiling on the flash-loaned notional. 0 means no cap beyond pool liquidity; there is no app-imposed maximum."
     },
+    "min_trade_size_usd": {
+      "type": "number",
+      "default": 0.01,
+      "minimum": 0.01,
+      "maximum": 100,
+      "description": "Smallest notional the size sweep quotes. The grid runs from here up to the pool liquidity ceiling, so small pools are still scanned and sized."
+    },
+    "probe_size_usd": {
+      "type": "number",
+      "default": 10,
+      "minimum": 0.01,
+      "maximum": 1000,
+      "description": "Size of the discovery quote sent to every pool."
+    },
+    "size_grid_points": {
+      "type": "number",
+      "default": 14,
+      "minimum": 4,
+      "maximum": 24,
+      "description": "Sizes quoted per route in the sweep. More points find a sharper profit peak at the cost of extra quotes."
+    },
+    "verify_limit": {
+      "type": "number",
+      "default": 96,
+      "minimum": 8,
+      "maximum": 400,
+      "description": "Loops chained hop by hop each cycle before the size sweep."
+    },
+    "max_plans_per_chain": {
+      "type": "number",
+      "default": 12,
+      "minimum": 1,
+      "maximum": 40,
+      "description": "Routes sized per chain per cycle. The rest keep being observed on the settlement plane."
+    },
+    "price_cache_ms": {
+      "type": "number",
+      "default": 60000,
+      "minimum": 0,
+      "maximum": 600000,
+      "description": "How long a price sweep is reused inside the same block. 0 re-probes every cycle."
+    },
+    "dead_pool_ttl_ms": {
+      "type": "number",
+      "default": 600000,
+      "minimum": 0,
+      "maximum": 3600000,
+      "description": "How long a pool that quoted nothing is skipped. 0 re-quotes every pool every cycle."
+    },
     "dynamic_params": {
       "type": "boolean",
       "default": true,
@@ -356,7 +405,7 @@
           "type": "string"
         }
       },
-      "description": "Paymaster/bundler endpoint per chain (ERC-4337 v0.6)."
+      "description": "Paymaster/bundler endpoint per chain (ERC-4337 v0.6). Any provider: CDP, Pimlico, Alchemy or a custom paymaster."
     },
     "cdp_policy_id": {
       "type": "string",

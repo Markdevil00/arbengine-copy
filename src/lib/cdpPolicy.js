@@ -39,8 +39,15 @@ export function policyConfirmed(config, chain, sender, target) {
     && confirmation.targets?.some(t => t.toLowerCase() === target.toLowerCase()));
 }
 
+// Only a CDP-hosted endpoint has a CDP sponsorship policy to acknowledge locally. A
+// third-party bundler (Pimlico, Alchemy, a custom paymaster) governs sponsorship in its own
+// dashboard, so the local allowlist step must not block it.
+export const isCdpEndpoint = (url) => {
+  try { return new URL((url || '').trim()).hostname === CDP_HOST; } catch { return false; }
+};
+
 export function requirePolicyConfirmation(config, chain, sender, target) {
   const url = cdpEndpoint(config, chain);
-  if (!policyConfirmed(config, chain, sender, target)) throw new Error(`Allowlist confirmation missing for ${chain}: add the displayed account and targets to your paymaster policy, then confirm in Contract Management.`);
+  if (isCdpEndpoint(url) && !policyConfirmed(config, chain, sender, target)) throw new Error(`Allowlist confirmation missing for ${chain}: add the displayed account and targets to your paymaster policy, then confirm in Contract Management.`);
   return url;
 }

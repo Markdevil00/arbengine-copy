@@ -32,6 +32,34 @@ export const CONFIG_LIMITS = {
     min: 0, max: Infinity, step: 100, recommended: 0, range: '0 = no cap',
     impact: 'Your own ceiling on the flash-loaned notional. 0 lets the sweep run to the pool liquidity ceiling; any other value caps it. The app imposes no maximum.',
   },
+  min_trade_size_usd: {
+    min: 0.01, max: 100, step: 0.01, recommended: 0.01, range: '0.01 – 100 USD',
+    impact: 'Smallest notional the size sweep quotes. The grid runs from here up to the pool liquidity ceiling, so a few cents of borrowable liquidity is still scanned, sized and traded.',
+  },
+  probe_size_usd: {
+    min: 0.01, max: 1000, step: 1, recommended: 10, range: '0.01 – 1,000 USD',
+    impact: 'Size of the discovery quote on every pool. A larger probe reads price impact better on deep pools; a smaller one keeps thin pools answering.',
+  },
+  size_grid_points: {
+    min: 4, max: 24, step: 1, recommended: 14, range: '4 – 24 sizes',
+    impact: 'How many sizes the sweep quotes per route. More points find a sharper profit peak and larger captures, at the cost of extra quotes.',
+  },
+  verify_limit: {
+    min: 8, max: 400, step: 8, recommended: 96, range: '8 – 400 loops',
+    impact: 'Loops chained hop by hop each cycle. Higher coverage costs RPC calls; the settlement plane still decides what executes.',
+  },
+  max_plans_per_chain: {
+    min: 1, max: 40, step: 1, recommended: 12, range: '1 – 40 routes',
+    impact: 'Routes sized per chain per cycle. The rest keep being observed and can arm on a later cycle.',
+  },
+  price_cache_ms: {
+    min: 0, max: 600000, step: 5000, recommended: 60000, range: '0 – 600,000 ms',
+    impact: 'How long a price sweep is reused inside the same block. 0 re-probes every cycle; a longer window saves RPC calls.',
+  },
+  dead_pool_ttl_ms: {
+    min: 0, max: 3600000, step: 30000, recommended: 600000, range: '0 – 3,600,000 ms',
+    impact: 'How long a pool that quoted nothing is skipped. 0 re-quotes every pool every cycle.',
+  },
   persistence_polls: {
     min: 1, max: 10, step: 1, recommended: 3, range: '1 – 10 polls',
     impact: 'Independent polls a divergence must survive before the route is sized and made executable.',
@@ -80,6 +108,16 @@ export function sanitizeConfig(input) {
   // pool liquidity, and any positive value the user chooses is accepted unchanged.
   const sizeCap = Number(c.max_trade_size_usd);
   c.max_trade_size_usd = Number.isFinite(sizeCap) && sizeCap > 0 ? sizeCap : 0;
+  // Scan and sizing budgets. Each one used to be a constant in the scanner; the range here is
+  // the range the engine survives, so a user override is honoured right up to that limit.
+  const num = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);
+  c.min_trade_size_usd = clamp(num(c.min_trade_size_usd, 0.01), 0.01, 100);
+  c.probe_size_usd = clamp(num(c.probe_size_usd, 10), 0.01, 1000);
+  c.size_grid_points = clamp(Math.floor(num(c.size_grid_points, 14)), 4, 24);
+  c.verify_limit = clamp(Math.floor(num(c.verify_limit, 96)), 8, 400);
+  c.max_plans_per_chain = clamp(Math.floor(num(c.max_plans_per_chain, 12)), 1, 40);
+  c.price_cache_ms = clamp(Math.floor(num(c.price_cache_ms, 60000)), 0, 600000);
+  c.dead_pool_ttl_ms = clamp(Math.floor(num(c.dead_pool_ttl_ms, 600000)), 0, 3600000);
   // Dynamic trade parameters are opt-out: the configured slippage and gas multiplier stay
   // the hard ceilings whether or not this is on.
   c.dynamic_params = c.dynamic_params !== false;

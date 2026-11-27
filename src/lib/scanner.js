@@ -28,24 +28,34 @@ import { baseToUsd, unitsToNumber, formatUsd } from './precise';
 // state. Cache per chain keyed by block + edge count, with a hard age ceiling and a
 // bounded number of chains so a stalled node cannot turn every cycle into a full sweep.
 const priceCache = new Map();
-const PRICE_CACHE_MS = 60000;
 const STALE_BLOCK_CACHE_MS = 15000;
 const MAX_PRICE_CHAINS = 12;
 
-const PROBE_USD = 10;
 const NEAR_MISS_PER_CHAIN = 5;
+
+// Every budget below used to be a constant. Each one is now a user setting (Engine settings
+// → Scan & sizing), clamped by sanitizeConfig to the range the engine can actually survive,
+// so a saved override is honoured up to the physical limit and no further. The values here
+// are the old constants, used when a field is absent.
+const knobs = (config = {}) => {
+  const num = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);
+  return {
+    probeUsd: Math.max(0.01, num(config.probe_size_usd, 10)),
+    minTradeUsd: Math.max(0.01, num(config.min_trade_size_usd, 0.01)),
+    gridPoints: Math.min(24, Math.max(4, Math.floor(num(config.size_grid_points, 14)))),
+    verifyLimit: Math.min(400, Math.max(8, Math.floor(num(config.verify_limit, 96)))),
+    maxPlans: Math.min(40, Math.max(1, Math.floor(num(config.max_plans_per_chain, 12)))),
+    priceCacheMs: Math.min(600000, Math.max(0, Math.floor(num(config.price_cache_ms, 60000)))),
+    deadPoolTtlMs: Math.min(3600000, Math.max(0, Math.floor(num(config.dead_pool_ttl_ms, 600000)))),
+  };
+};
 // Loops verified by chaining the probe through every hop, and how far below zero the
 // cheap per-hop estimate may sit before it is not worth verifying (≈30 bps of slack).
-const VERIFY_LIMIT = 96;
 const VERIFY_TOLERANCE = -0.003;
-// The size sweep is the second cost after quoting, so only the best-scoring loops are
-// swept; the rest keep being observed on the plane and can arm on a later cycle.
-const MAX_PLANS_PER_CHAIN = 12;
 
 // Pools that quoted nothing at the probe size are remembered, so later cycles do not pay
 // for them again; one in six is re-quoted each cycle in case liquidity returned.
 const deadPools = new Map();
-const DEAD_POOL_TTL_MS = 10 * 60 * 1000;
 const DEAD_POOL_REPROBE = 6;
 
 const deadMap = (chain) => {
@@ -53,7 +63,7 @@ const deadMap = (chain) => {
   return deadPools.get(chain);
 };
 
-function aliveEdges(chain, edges) {
+function aliveEdges(chain, edges, ttlMs = 600000) {
   const dead = deadMap(chain);
   if (!dead.size) return edges;
   const now = Date.now();
@@ -61,7 +71,7 @@ function aliveEdges(chain, edges) {
   let probe = 0;
   for (const e of edges) {
     const d = dead.get(edgeKey(e));
-    if (!d || now - d.ts > DEAD_POOL_TTL_MS || probe++ % DEAD_POOL_REPROBE === 0) live.push(e);
+    if (!d || now - d.ts > ttlMs || probe++ % DEAD_POOL_REPROBE === 0) live.push(e);
   }
   return live;
 }
@@ -84,17 +94,19 @@ const dexPathOf = (route) => route.map(e => `${e.dexName}${e.stable ? '(stable)'
 const toBps = (circ) => Math.round((Math.exp(circ) - 1) * 1000000) / 100;
 const samePoolRoundTrip = (r) => r.length === 2 && r[0].dexId === r[1].dexId && r[0].fee === r[1].fee && !!r[0].stable === !!r[1].stable;
 
-// A geometric grid from $1 to the real borrowable ceiling. No fixed maximum and no
-// config ceiling: the sweep follows liquidity, and the refine pass finds the peak.
-function sizeGrid(capUsd) {
+// A geometric grid from the user's minimum notional to the real borrowable ceiling. There
+// is no $1 floor and no app-imposed maximum: the sweep starts where the user says and
+// follows liquidity to the top, and the refine pass finds the peak.
+function sizeGrid(capUsd, minUsd = 0.01, points = 14) {
   if (!(capUsd > 0)) return [];
-  const min = 1;
-  if (capUsd <= min) return [capUsd];
-  const n = 14;
+  const min = Math.max(0.01, Number(minUsd) || 0.01);
+  if (capUsd <= min) return [Number(capUsd.toFixed(4))];
+  const n = Math.max(4, Math.min(24, Math.floor(points) || 14));
+  const dp = min < 0.1 ? 4 : 2;
   const ratio = Math.pow(capUsd / min, 1 / (n - 1));
-  const sizes = Array.from({ length: n }, (_, i) => Number((min * Math.pow(ratio, i)).toFixed(2)));
+  const sizes = Array.from({ length: n }, (_, i) => Number((min * Math.pow(ratio, i)).toFixed(dp)));
   const unique = [...new Set(sizes)].filter(s => s > 0 && s <= capUsd);
-  if (unique[unique.length - 1] < capUsd) unique.push(Number(capUsd.toFixed(2)));
+  if (unique[unique.length - 1] < capUsd) unique.push(Number(capUsd.toFixed(dp)));
   return unique;
 }
 
@@ -147,11 +159,11 @@ const workOrder = (a, b) => {
 // of ITS token, so a loop through an expensive intermediate is priced as if $10 flowed
 // through every hop. The surviving loops are chained for real at the probe size, so the
 // break-even gate and the settlement plane see the true spread rather than an estimate.
-async function chainProbe(rpcUrl, items, priceOf) {
+async function chainProbe(rpcUrl, items, priceOf, probeUsd = 10) {
   if (!items.length) return [];
   const jobs = items.map(x => {
     const start = x.route[0].tokenIn;
-    return { route: x.route, amountIn: usdToBaseUnits(PROBE_USD, priceOf(start), start.decimals) };
+    return { route: x.route, amountIn: usdToBaseUnits(probeUsd, priceOf(start), start.decimals) };
   });
   const raws = await simulateBatch(rpcUrl, jobs);
   const out = [];
@@ -169,6 +181,7 @@ export async function scanChain(chain, config, log, options = {}) {
   const rpcUrl = config.rpc_urls[chain];
   if (!rpcUrl) return { chain, connected: false, reason: 'no rpc url' };
   const usePlane = options.plane !== false;
+  const lim = knobs(config);
   const t0 = Date.now();
   try {
     const gasCtx = await getGasContext(rpcUrl, chain);
@@ -179,7 +192,7 @@ export async function scanChain(chain, config, log, options = {}) {
     // dropped until the chain fits both the user's ceiling and its measured sweep latency.
     const budget = trimEdgesToBudget(chain, dexList, builtEdges, adaptiveChainBudget(config, chain));
     const allEdges = budget.edges;
-    const alive = aliveEdges(chain, allEdges);
+    const alive = aliveEdges(chain, allEdges, lim.deadPoolTtlMs);
     const deadSkipped = allEdges.length - alive.length;
 
     const cached = priceCache.get(chain);
@@ -187,14 +200,20 @@ export async function scanChain(chain, config, log, options = {}) {
     const sameBlock = cached && cached.block === gasCtx.blockNumber && cached.block > 0;
     const fresh = cached
       && cached.edges === allEdges.length
-      && ((sameBlock && age < PRICE_CACHE_MS) || (!sameBlock && age < STALE_BLOCK_CACHE_MS));
+      && ((sameBlock && age < lim.priceCacheMs) || (!sameBlock && age < STALE_BLOCK_CACHE_MS));
     const prices = fresh ? cached.prices : await probePrices(rpcUrl, chain, alive);
     if (!fresh) cachePrices(chain, gasCtx.blockNumber, allEdges.length, prices);
 
-    const priceOf = (t) => prices[t.address.toLowerCase()];
+    // The price map is keyed by token address, and every caller may hold either a token
+    // object or a bare address: normalise both, and never throw on a missing one.
+    const priceOf = (t) => {
+      const addr = typeof t === 'string' ? t : t?.address;
+      return addr ? prices[String(addr).toLowerCase()] : undefined;
+    };
     // Routes that failed on chain are only re-admitted by a gas-free ping that quotes the
     // whole loop again. The cooldown timer alone never puts one back in the scan.
     const ping = await probeDueRoutes({ chain, rpcUrl, priceOf });
+    // cc.wrappedNative is an address string, not a token object.
     const nativePrice = priceOf(cc.wrappedNative) || { usd: 0, priceUnits: 0n };
     const nativeUsd = nativePrice.usd || 0;
     const nativePriceUnits = nativePrice.priceUnits || 0n;
@@ -202,7 +221,7 @@ export async function scanChain(chain, config, log, options = {}) {
     const startTokens = Object.values(cc.tokens).filter(priceOf);
 
     const [quotes, flashTerms] = await Promise.all([
-      quoteMany(rpcUrl, edges, e => usdToBaseUnits(PROBE_USD, priceOf(e.tokenIn), e.tokenIn.decimals)),
+      quoteMany(rpcUrl, edges, e => usdToBaseUnits(lim.probeUsd, priceOf(e.tokenIn), e.tokenIn.decimals)),
       getFlashTerms(rpcUrl, chain, startTokens.map(t => t.address)),
     ]);
     recordPools(chain, edges, quotes);
@@ -226,7 +245,7 @@ export async function scanChain(chain, config, log, options = {}) {
       .filter(x => Number.isFinite(x.circ) && x.circ > VERIFY_TOLERANCE)
       .sort(workOrder);
 
-    const scored = (await chainProbe(rpcUrl, enumerated.slice(0, VERIFY_LIMIT), priceOf)).sort(workOrder);
+    const scored = (await chainProbe(rpcUrl, enumerated.slice(0, lim.verifyLimit), priceOf, lim.probeUsd)).sort(workOrder);
 
     const feeBps = Number(flashTerms[config.flash_loan_provider]?.feeBps ?? 0);
     const breakEven = Math.log(1 + feeBps / 10000);
@@ -246,7 +265,9 @@ export async function scanChain(chain, config, log, options = {}) {
       const priceUnits = price.priceUnits || 0n;
       const borrowUsd = unitsToNumber(baseToUsd(maxBorrowable(flashTerms, start.address), start.decimals, priceUnits));
       const k = loopKey(route);
-      if (borrowUsd < 1 || seen.has(k)) continue;
+      // The floor is the user's minimum notional, not a $1 assumption: a small pool whose
+      // borrowable ceiling is a few cents is still scanned and sized.
+      if (borrowUsd < lim.minTradeUsd || seen.has(k)) continue;
       seen.add(k);
       const spreadBps = toBps(circ);
       const hintKey = routeHintKey(chain, route);
@@ -267,7 +288,7 @@ export async function scanChain(chain, config, log, options = {}) {
         });
         continue;
       }
-      if (plans.length >= MAX_PLANS_PER_CHAIN) continue;
+      if (plans.length >= lim.maxPlans) continue;
       // Liquidity is the physical ceiling; the user's own max_trade_size_usd can lower it,
       // never raise it, and 0 means no user cap at all.
       const liquidityCap = borrowUsd * 0.95;
@@ -276,7 +297,7 @@ export async function scanChain(chain, config, log, options = {}) {
       const warm = warmStartSizes(hint?.optimalSizeUsd, capUsd);
       // The remembered optimum is a hint, never a cage: the full grid always runs, so a
       // stale large optimum cannot hide a smaller size that now nets more.
-      const grid = sizeGrid(capUsd);
+      const grid = sizeGrid(capUsd, lim.minTradeUsd, lim.gridPoints);
       const sizes = warm ? [...new Set([...grid, ...warm])].sort((a, b) => a - b) : grid;
       if (!sizes.length) continue;
       // A size the grid already quotes stays a grid point even when the warm window repeats
