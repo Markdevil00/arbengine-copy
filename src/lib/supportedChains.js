@@ -1,4 +1,4 @@
-// Mainnet chains with verified chain config, DEX routing, and supported flash-loan terms.
-// Robinhood Chain is intentionally excluded until a production flash-loan venue and
-// verified token/DEX deployments are available; do not infer support from EVM compatibility.
+// Mainnet chains with verified routing and flash-loan configuration. Robinhood Chain is
+// deliberately not listed until this application has verified live DEX routes and a
+// production flash-loan source there. EVM compatibility alone is not sufficient for execution.
 export const SUPPORTED_CHAIN_IDS = Object.freeze(['base', 'arbitrum', 'polygon', 'optimism']);
