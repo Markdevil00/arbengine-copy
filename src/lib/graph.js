@@ -1,8 +1,6 @@
 import { CHAINS } from './chainConfig';
+import { logBigIntRatio } from './precise';
 
-// Build every directed pool edge for a chain across the enabled DEXes and their
-// fee tiers / stable-volatile variants. Each edge carries the metadata the quoter
-// and the executor contract need (router, quoter, factory, fee, stable, kind).
 export function buildEdges(chain, enabledDexes, tokenWhitelist, tokenBlacklist, extraTokens = []) {
   const cc = CHAINS[chain];
   if (!cc) return [];
@@ -21,13 +19,11 @@ export function buildEdges(chain, enabledDexes, tokenWhitelist, tokenBlacklist, 
       for (let j = 0; j < tokens.length; j++) {
         if (i === j) continue;
         for (const fee of feeTiers) {
-          for (const stable of stables) {
-            edges.push({
-              dexId, dexName: dex.name, tokenKind: dex.kind,
-              router: dex.router, quoter: dex.quoter, factory: dex.factory,
-              tokenIn: tokens[i], tokenOut: tokens[j], fee, stable,
-            });
-          }
+          for (const stable of stables) edges.push({
+            dexId, dexName: dex.name, tokenKind: dex.kind,
+            router: dex.router, quoter: dex.quoter, factory: dex.factory,
+            tokenIn: tokens[i], tokenOut: tokens[j], fee, stable,
+          });
         }
       }
     }
@@ -35,27 +31,21 @@ export function buildEdges(chain, enabledDexes, tokenWhitelist, tokenBlacklist, 
   return edges;
 }
 
-// Best directed rate (amountOut/amountIn) per (tokenIn, tokenOut) across all quoted pools.
+// Compare quote rates by cross multiplication; never coerce uint256 quote amounts to Number.
 export function bestEdges(edges, quotes) {
   const best = {};
   for (const e of edges) {
     const key = `${e.tokenIn.address.toLowerCase()}-${e.tokenOut.address.toLowerCase()}`;
-    const q = quotes[`${e.tokenIn.address.toLowerCase()}-${e.tokenOut.address.toLowerCase()}-${e.dexId}-${e.fee}-${e.stable ? 1 : 0}`];
-    if (!q || q.amountOut === '0') continue;
-    const rate = Number(q.amountOut) / Number(q.amountIn);
-    if (rate <= 0 || !Number.isFinite(rate)) continue;
-    if (!best[key] || rate > best[key].rate) {
-      best[key] = { rate, edge: e, quote: q };
-    }
+    const quoteKey = `${e.tokenIn.address.toLowerCase()}-${e.tokenOut.address.toLowerCase()}-${e.dexId}-${e.fee}-${e.stable ? 1 : 0}`;
+    const q = quotes[quoteKey];
+    if (!q || BigInt(q.amountOut || 0) <= 0n || BigInt(q.amountIn || 0) <= 0n) continue;
+    const current = best[key];
+    const better = !current || BigInt(q.amountOut) * BigInt(current.quote.amountIn) > BigInt(current.quote.amountOut) * BigInt(q.amountIn);
+    if (better) best[key] = { rate: Number(q.amountOut) / Number(q.amountIn), edge: e, quote: q };
   }
   return best;
 }
 
-// Enumerate simple cycles over the best-edge graph (2..maxHops). Each cycle is a
-// list of edges; rotations starting at different tokens are distinct trades.
-// maxCycles bounds the DFS: a dense graph with 4 hops can enumerate millions of
-// loops, and only the highest-circulation ones are ever simulated. Stopping early
-// keeps a cycle inside the scan interval instead of starving the next block.
 export function enumerateCycles(best, startAddrs, maxHops, maxCycles = 4000) {
   const starts = startAddrs.map(s => s.toLowerCase());
   const out = [];
@@ -68,15 +58,11 @@ export function enumerateCycles(best, startAddrs, maxHops, maxCycles = 4000) {
   }
   function dfs(cur, start) {
     if (out.length >= maxCycles) return;
-    if (path.length >= 1 && best[`${cur}-${start}`]) {
-      const close = best[`${cur}-${start}`];
-      out.push([...path, close.edge]);
-    }
+    if (path.length >= 1 && best[`${cur}-${start}`]) out.push([...path, best[`${cur}-${start}`].edge]);
     if (path.length + 1 >= maxHops) return;
     for (const [to, k] of adj[cur] || []) {
       if (out.length >= maxCycles) break;
-      if (to === start) continue;
-      if (seen.has(to)) continue;
+      if (to === start || seen.has(to)) continue;
       seen.add(to);
       path.push(best[k].edge);
       dfs(to, start);
@@ -84,20 +70,18 @@ export function enumerateCycles(best, startAddrs, maxHops, maxCycles = 4000) {
       seen.delete(to);
     }
   }
-  for (const s of starts) {
-    seen.clear();
-    dfs(s, s);
-  }
+  for (const s of starts) { seen.clear(); dfs(s, s); }
   return out;
 }
 
-// Sum of log-rates around a cycle. Positive ⇒ the loop returns more than it started with (before flash fee + gas).
 export function circulation(route) {
   let sum = 0;
   for (const e of route) {
     const q = e.__quote;
     if (!q) return NaN;
-    sum += Math.log(Number(q.amountOut) / Number(q.amountIn));
+    const leg = logBigIntRatio(q.amountOut, q.amountIn);
+    if (!Number.isFinite(leg)) return NaN;
+    sum += leg;
   }
   return sum;
 }
