@@ -1,6 +1,4 @@
-// ERC-4337 v0.6 gas fields. Paymaster validation shares verificationGasLimit, so v0.6 has
-// no separate paymaster gas field. Floors keep the signed op viable; there is no ceiling:
-// the bundler's estimate decides, with the configured multiplier as headroom.
+// ERC-4337 v0.6 gas fields.
 import { qty, requireUint } from '@/lib/abi';
 
 export const GAS_FIELDS = ['callGasLimit', 'verificationGasLimit', 'preVerificationGas'];
@@ -16,25 +14,17 @@ const positive = (value, field) => {
 };
 
 export function applyGasEstimate(op, estimated, config, deployed) {
-  // The configured multiplier is the headroom, not a floor the app imposes on it.
   const configured = Math.min(3, Math.max(1, Number(config?.gas_multiplier) || 1.15));
   const multiplier = BigInt(Math.ceil(configured * 1000));
   for (const field of GAS_FIELDS) {
-    // A bundler that omits a field keeps the signed initial budget for it.
     if (estimated?.[field] == null) continue;
     const estimate = positive(estimated[field], field);
     const buffered = (estimate * multiplier + 999n) / 1000n;
-    // An undeployed account also pays for its factory deployment inside verification gas.
     const raw = field === 'verificationGasLimit' && !deployed ? DEPLOY_VERIFICATION_GAS : MIN_GAS[field];
-    // The app's own minimum must never exceed the user's ceiling: the floor is a safety
-    // margin, not a reason to refuse. The bundler's measured estimate still decides.
-    const ceiling = BigInt(Math.max(0, Math.floor(Number(config?.max_gas_limit) || 0)));
-    const floor = field === 'callGasLimit' && ceiling > 0n && raw > ceiling ? ceiling : raw;
-    op[field] = qty(max(floor, buffered));
+    op[field] = qty(max(raw, buffered));
   }
 }
 
-// v0.6 paymaster response: paymasterAndData = paymaster(20) ‖ validUntil(6) ‖ validAfter(6) ‖ data.
 export function applyFinalPaymasterData(op, final) {
   const blob = String(final?.paymasterAndData || '');
   if (!/^0x(?:[\da-f]{2}){20,}$/i.test(blob) || /^0x0{40}/i.test(blob)) {

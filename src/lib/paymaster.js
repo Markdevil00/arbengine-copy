@@ -1,12 +1,4 @@
-// ERC-4337 v0.6 through the CDP Paymaster/Bundler endpoint, matching CDP's documented
-// JSON-RPC shape exactly (docs.cdp.coinbase.com/api-reference/json-rpc-api/paymaster):
-//   • EntryPoint v0.6 0x5FF137D4b0FDCD49DcA30c7CF57E578a026d2789 — the EntryPoint CDP
-//     Paymaster sponsors, so eth_supportedEntryPoints must list it
-//   • SimpleAccountFactory v0.6; initCode = factory (20 bytes) ++ factoryData
-//   • UserOperation carries initCode and paymasterAndData, not v0.7 packed fields
-//   • pm_getPaymasterStubData / pm_getPaymasterData params:
-//     [userOp, entryPoint, chainId (hex), { policyId }] and both return paymasterAndData
-//   • the signed hash packs paymasterAndData as paymaster ‖ validUntil ‖ validAfter ‖ data
+// ERC-4337 v0.6 through the CDP Paymaster/Bundler endpoint.
 import { rpc } from '@/lib/rpcProvider';
 import { strip, addrWord, word, selector, qty, requireAddress } from '@/lib/abi';
 import { CHAINS } from '@/lib/chainConfig';
@@ -14,10 +6,10 @@ import { validateCdpUrl, requirePolicyConfirmation } from '@/lib/cdpPolicy';
 import { signHash, eip191Hash, addressFromPriv } from '@/lib/secp256k1';
 import { normalizeAccountCalls, encodeAccountCalls, verifyAccountCalls } from '@/lib/accountCalls';
 import { INITIAL_GAS, applyGasEstimate, applyFinalPaymasterData, verifyFinalGas } from '@/lib/userOpGas';
-import { congestionFromFees, dynamicGasMultiplier, gasCeilingError } from '@/lib/dynamicParams';
+import { congestionFromFees, dynamicGasMultiplier } from '@/lib/dynamicParams';
 
-export const ENTRY_POINT = '0x5FF137D4b0FDCD49DcA30c7CF57E578a026d2789'; // v0.6
-export const ACCOUNT_FACTORY = '0x9406Cc6185a346906296840746125a0E44976454'; // SimpleAccountFactory v0.6
+export const ENTRY_POINT = '0x5FF137D4b0FDCD49DcA30c7CF57E578a026d2789';
+export const ACCOUNT_FACTORY = '0x9406Cc6185a346906296840746125a0E44976454';
 export const CREATE2_PROXY = '0x4e59b44847b379578588920cA78FbF26c0B4956C';
 export const SUPPORTED_CHAINS = Object.keys(CHAINS);
 export const DEFAULT_SALT = 0n;
@@ -54,8 +46,6 @@ export async function validateCdpEndpoint(url, expectedChainId) {
   return { chainId: id, entryPoints: eps };
 }
 
-// A v0.7-only endpoint rejects a v0.6 op with an opaque "failed to trace calls". Check the
-// advertised EntryPoint first (cached per endpoint) so the cause is named, not guessed.
 async function assertEntryPoint(endpoint) {
   const hit = entryPointCache.get(endpoint);
   if (hit && Date.now() - hit.at < 300000) return;
@@ -64,16 +54,14 @@ async function assertEntryPoint(endpoint) {
     const r = await rpc(endpoint, 'eth_supportedEntryPoints', []);
     eps = (Array.isArray(r) ? r : [r]).map(e => String(e).toLowerCase());
   } catch {
-    return; // an endpoint without the method gets its chance at the stub call
+    return;
   }
   if (!eps.includes(ENTRY_POINT.toLowerCase())) {
-    throw new Error(`This sponsorship endpoint does not list EntryPoint v0.6 (${ENTRY_POINT}). CDP Paymaster sponsors v0.6 only: point the endpoint at a v0.6 bundler or update the EntryPoint.`);
+    throw new Error(`This sponsorship endpoint does not list EntryPoint v0.6 (${ENTRY_POINT}).`);
   }
   entryPointCache.set(endpoint, { at: Date.now() });
 }
 
-// initCode = factory (20 bytes) ++ factoryData, and empty once the account exists.
-// factoryData = createAccount(owner, salt).
 export function buildInitCode(owner, deployed, salt = DEFAULT_SALT) {
   if (deployed) return { initCode: '0x', factory: '', factoryData: '' };
   const factoryData = '0x' + sel('createAccount(address,uint256)') + addrWord(owner) + word(salt);
@@ -92,7 +80,6 @@ function encodeBytes(hex) {
   return word(len) + s + '0'.repeat(pad);
 }
 
-// EntryPoint.getUserOpHash(UserOperation) — the authority on how a v0.6 op is packed.
 function encodeUserOpArgs(op) {
   const blobs = {
     initCode: encodeBytes(op.initCode),
@@ -108,17 +95,9 @@ function encodeUserOpArgs(op) {
     off += blobs[key].length / 2;
   }
   const head = [
-    addrWord(op.sender),
-    word(op.nonce),
-    word(offsets.initCode),
-    word(offsets.callData),
-    word(BigInt(op.callGasLimit)),
-    word(BigInt(op.verificationGasLimit)),
-    word(BigInt(op.preVerificationGas)),
-    word(BigInt(op.maxFeePerGas)),
-    word(BigInt(op.maxPriorityFeePerGas)),
-    word(offsets.paymasterAndData),
-    word(offsets.signature),
+    addrWord(op.sender), word(op.nonce), word(offsets.initCode), word(offsets.callData),
+    word(BigInt(op.callGasLimit)), word(BigInt(op.verificationGasLimit)), word(BigInt(op.preVerificationGas)),
+    word(BigInt(op.maxFeePerGas)), word(BigInt(op.maxPriorityFeePerGas)), word(offsets.paymasterAndData), word(offsets.signature),
   ].join('');
   return '0x' + head + blobs.initCode + blobs.callData + blobs.paymasterAndData + blobs.signature;
 }
@@ -130,7 +109,6 @@ export async function computeUserOpHash(rpcUrl, op) {
   return out;
 }
 
-// An unsigned object exists locally only, and is signed before any remote request.
 export function buildUserOp({ sender, nonce, initCode, callData, fees, signature = '0x', paymasterAndData = '0x' }) {
   return {
     sender,
@@ -145,7 +123,6 @@ export function buildUserOp({ sender, nonce, initCode, callData, fees, signature
   };
 }
 
-// The documented request body: no empty paymasterAndData before the paymaster supplies one.
 function rpcOp(op) {
   const { paymasterAndData, ...rest } = op;
   return paymasterAndData && paymasterAndData !== '0x' ? { ...rest, paymasterAndData } : rest;
@@ -169,7 +146,6 @@ async function feeData(rpcUrl, bundlerUrl) {
   return { maxFeePerGas: qty(base * 2n + tip), maxPriorityFeePerGas: qty(tip) };
 }
 
-// Build and sign without submitting. Only preview may omit the local policy acknowledgement.
 export async function prepareUserOperation({ config, chain = 'base', cdpUrl, rpcUrl, owner, ownerPriv, target, callData, calls, value = 0n, chainId = 8453, addLog, preview = false, enforceGasCeiling = false }) {
   if (!SUPPORTED_CHAINS.includes(chain)) throw new Error(`${chain} is not a supported execution chain.`);
   if (CHAINS[chain]?.id !== chainId) throw new Error('The selected chain and its network id do not match.');
@@ -211,36 +187,28 @@ export async function prepareUserOperation({ config, chain = 'base', cdpUrl, rpc
   applyFinalPaymasterData(op, stub);
   if (stub.maxFeePerGas) op.maxFeePerGas = qty(BigInt(stub.maxFeePerGas));
   if (stub.maxPriorityFeePerGas) op.maxPriorityFeePerGas = qty(BigInt(stub.maxPriorityFeePerGas));
-  await signCurrent(); // Stub data changes the hash; sign BEFORE trace simulation.
+  await signCurrent();
   const estimated = await rpc(endpoint, 'eth_estimateUserOperationGas', [rpcOp(op), ENTRY_POINT], 45000);
-  // Headroom follows the live fee market, capped by the user's own multiplier.
   const headroom = dynamicGasMultiplier(config, {
     hops: Number(config?.max_hops) || 4, congestion: congestionFromFees(fees),
   });
   applyGasEstimate(op, estimated, { ...config, gas_multiplier: headroom }, deployed);
-  // The max-gas ceiling budgets a TRADE route. Provisioning, settings and deployment
-  // operations are never measured against it, so a launch can never be statically blocked
-  // by a ceiling that was meant for trade sizes. Only a trade opts in, and the comparison
-  // stays exact.
-  const gasCeiling = Math.max(0, Math.floor(Number(config?.max_gas_limit) || 0));
-  if (enforceGasCeiling && gasCeiling > 0 && BigInt(op.callGasLimit) > BigInt(gasCeiling)) {
-    throw new Error(gasCeilingError(op.callGasLimit, gasCeiling, chain));
-  }
-  await signCurrent(); // Gas changes the hash; sign BEFORE requesting final sponsorship.
+  // No application, paymaster, or trade gas ceiling is enforced.
+  void enforceGasCeiling;
+  await signCurrent();
   const final = await rpc(endpoint, 'pm_getPaymasterData', params(), 45000);
   applyFinalPaymasterData(op, final);
-  const opHash = await signCurrent(); // Final paymaster data changes the hash again.
+  const opHash = await signCurrent();
   verifyAccountCalls(op.callData, requested);
 
-  // Verify the actual recovery byte and ECDSA signature using Ethereum's ecrecover precompile.
   const recoveryData = eip191Hash(opHash) + word(parseInt(op.signature.slice(-2), 16)) + op.signature.slice(2, 130);
   const recovered = await rpc(rpcUrl, 'eth_call', [{ to: '0x0000000000000000000000000000000000000001', data: recoveryData }, 'latest']);
   if (!/^0x[\da-f]{64}$/i.test(recovered || '') || strip(recovered).slice(-40) !== strip(owner)) {
     throw new Error('UserOperation signature does not recover the system signer; operation blocked.');
   }
   const finalEstimate = await rpc(endpoint, 'eth_estimateUserOperationGas', [rpcOp(op), ENTRY_POINT], 45000);
-  verifyFinalGas(op, finalEstimate); // Never mutate the final signed, sponsored payload.
-  addLog?.('info', `Signed v0.6 batch verified (${requested.length} calls). Gas: call ${BigInt(op.callGasLimit)}, verification ${BigInt(op.verificationGasLimit)}, pre-verification ${BigInt(op.preVerificationGas)}`);
+  verifyFinalGas(op, finalEstimate);
+  addLog?.('info', `Signed v0.6 batch verified (${requested.length} calls). Gas: call ${BigInt(op.callGasLimit)}, verification ${BigInt(op.verificationGasLimit)}, pre-verification ${BigInt(op.preVerificationGas)}.`);
   return { op, opHash, signature: op.signature, sender, accountDeployed: deployed, ...init, estimated, finalEstimate, chainId, calls: requested.map(call => ({ ...call, value: call.value.toString() })) };
 }
 
@@ -266,9 +234,6 @@ async function sendSponsoredCall(args) {
     const r = await rpc(endpoint, 'eth_getUserOperationReceipt', [opHash]).catch(() => null);
     if (r) {
       if (!r.success) {
-        // Included and reverted: the path failed on chain, so the caller may cool it down.
-        // A rejected submission or an inclusion timeout stays untagged, because that is the
-        // client or transport failing, not the route.
         const err = new Error(`UserOp reverted (tx ${r.receipt?.transactionHash})`);
         err.revertedOnChain = true;
         throw err;

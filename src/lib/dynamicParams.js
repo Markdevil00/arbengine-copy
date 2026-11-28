@@ -1,8 +1,4 @@
-// Per-trade parameters derived from live trade data, always inside the user's own bounds.
-// The configured slippage tolerance and gas multiplier are hard ceilings: a dynamic value
-// can be tighter than the setting, never looser. With dynamic_params off the configured
-// values are used verbatim, so a user who wants fixed numbers gets fixed numbers.
-
+// Per-trade parameters derived from live trade data.
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const round2 = v => Math.round(v * 100) / 100;
 const toBig = v => { try { return BigInt(v ?? 0); } catch { return 0n; } };
@@ -11,22 +7,18 @@ export function dynamicEnabled(config = {}) {
   return config?.dynamic_params !== false;
 }
 
-// How much of the fee is a priority bid rather than base fee: 0 calm, 1 bidding war.
 export function congestionIndex({ baseFee, tip } = {}) {
   const base = Number(baseFee || 0);
   if (!(base > 0)) return 0.5;
   return clamp(Number(tip || 0) / base, 0, 2) / 2;
 }
 
-// Congestion from a fee quote (hex string or bigint), the shape both senders already hold.
 export function congestionFromFees({ maxFeePerGas, maxPriorityFeePerGas } = {}) {
   const tip = toBig(maxPriorityFeePerGas);
   const maxFee = toBig(maxFeePerGas);
   return congestionIndex({ baseFee: maxFee > tip ? maxFee - tip : 0n, tip });
 }
 
-// The per-hop minOut guard. A fat edge and a busy block both justify spending more of the
-// tolerance; a calm block on a thin edge tightens it so the profit is not handed to LPs.
 export function dynamicSlippageBps(config = {}, { hops = 4, spreadBps = 0, congestion = 0.5 } = {}) {
   const ceiling = clamp(Math.floor(Number(config.slippage_tolerance_bps) || 30), 1, 150);
   if (!dynamicEnabled(config)) return ceiling;
@@ -36,7 +28,6 @@ export function dynamicSlippageBps(config = {}, { hops = 4, spreadBps = 0, conge
   return clamp(Math.round(ceiling * share), Math.min(floor, ceiling), ceiling);
 }
 
-// Gas headroom: the configured multiplier is the ceiling, 1.00 the floor.
 export function dynamicGasMultiplier(config = {}, { hops = 4, congestion = 0.5, latencyMs = 0 } = {}) {
   const ceiling = clamp(Number(config.gas_multiplier) || 1.15, 1, 3);
   if (!dynamicEnabled(config)) return ceiling;
@@ -46,23 +37,14 @@ export function dynamicGasMultiplier(config = {}, { hops = 4, congestion = 0.5, 
   return round2(clamp(1 + 0.25 * bid + 0.12 * overrun + hopTerm, 1, ceiling));
 }
 
-// The gas limit a trade reserves, priced with its own hops and block conditions, and
-// measured against the user's max-gas ceiling. A route that needs more gas than the
-// ceiling is reported (overCeiling) so the sender refuses it instead of sending a
-// transaction that cannot fit.
+// The application no longer imposes a max-gas ceiling. Gas headroom is calculated,
+// while the RPC/bundler/chain remain the only validators of usable limits.
 export function dynamicGasLimit(baseGas, config = {}, params = {}) {
   const multiplier = dynamicGasMultiplier(config, params);
   const gasLimit = Math.ceil(Number(baseGas || 0) * multiplier);
-  const ceiling = Math.max(0, Math.floor(Number(config?.max_gas_limit) || 0));
-  return { multiplier, gasLimit, ceiling, overCeiling: ceiling > 0 && gasLimit > ceiling };
+  return { multiplier, gasLimit, ceiling: 0, overCeiling: false };
 }
 
-// Gas amounts arrive as BigInt on the sponsored path and as numbers on the EOA path; both
-// must format, and neither may be coerced implicitly (that throws on a BigInt).
-const gasText = (value) => {
-  try { return BigInt(value).toLocaleString('en-US'); } catch { return Math.ceil(Number(value) || 0).toLocaleString('en-US'); }
-};
-
-export function gasCeilingError(gasLimit, ceiling, chain) {
-  return `Route needs ${gasText(gasLimit)} gas, above your ${gasText(ceiling)} max-gas ceiling${chain ? ` on ${chain}` : ''}. Raise the ceiling in Engine settings or use a shorter route.`;
+export function gasCeilingError() {
+  return null;
 }

@@ -10,7 +10,7 @@ import { cdpEndpoint, isWalletAddress, requirePolicyConfirmation } from '@/lib/c
 import { chainMode } from '@/lib/chainExecution';
 import { sendAndWait } from '@/lib/tx';
 import { estimateGasForRoute } from '@/lib/gas';
-import { congestionFromFees, dynamicGasLimit, gasCeilingError } from '@/lib/dynamicParams';
+import { congestionFromFees, dynamicGasLimit } from '@/lib/dynamicParams';
 
 const OPERATOR = selector('operator()');
 const OWNER = selector('owner()');
@@ -68,8 +68,6 @@ export async function executeTrade({ candidate, config, signer, addLog }) {
     : 'The executor must authorize the CDP smart account. Relaunch it through the sponsored launch flow.');
   if (!direct) requirePolicyConfirmation(config, candidate.chain, account, executor);
 
-  // Do not insert a receiver mutation as a separate direct transaction in the trade path.
-  // Configure the receiver before trading; otherwise this creates a nonce/race window.
   const configuredReceiver = addressAt(recvRes.data);
   if (configuredReceiver !== config.profit_destination_wallet.toLowerCase()) {
     throw new Error('Executor profit receiver differs from Settings. Update it in Executor Management before trading.');
@@ -85,10 +83,9 @@ export async function executeTrade({ candidate, config, signer, addLog }) {
     const congestion = congestionFromFees(fees);
     const gas = await estimateGas(rpcUrl, { from: signer.address, to: executor, data: callData })
       || estimateGasForRoute(candidate.steps, candidate.provider, { chain: candidate.chain });
-    const { gasLimit, overCeiling, ceiling } = dynamicGasLimit(gas, config, {
+    const { gasLimit } = dynamicGasLimit(gas, config, {
       hops: candidate.steps.length, congestion, latencyMs: candidate.confirmationLagMs ?? 0,
     });
-    if (overCeiling) throw new Error(gasCeilingError(gasLimit, ceiling, candidate.chain));
     const nonce = await getNonce(rpcUrl, signer.address);
     const sent = await sendAndWait(rpcUrl, signer.priv, {
       nonce, maxPriorityFeePerGas: fees.maxPriorityFeePerGas, maxFeePerGas: fees.maxFeePerGas,
@@ -105,7 +102,7 @@ export async function executeTrade({ candidate, config, signer, addLog }) {
     txHash = await submitSponsoredCall({
       config, chain: candidate.chain, cdpUrl: cdpEndpoint(config, candidate.chain), rpcUrl,
       owner: signer.address, ownerPriv: signer.priv,
-      calls: [{ target: executor, data: callData }], chainId: cc.id, addLog, enforceGasCeiling: true,
+      calls: [{ target: executor, data: callData }], chainId: cc.id, addLog, enforceGasCeiling: false,
     });
   }
   addLog?.('success', `Trade sent: ${txHash}`);
