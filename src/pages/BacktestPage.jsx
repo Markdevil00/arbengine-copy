@@ -1,7 +1,7 @@
 import React, { useState, useCallback } from 'react';
 import { useConfig } from '@/hooks/useConfig';
 import { useToast } from '@/components/ui/use-toast';
-import { FlaskConical, Shield } from 'lucide-react';
+import { FlaskConical } from 'lucide-react';
 import BacktestRouteBuilder from '@/components/arb/BacktestRouteBuilder';
 import BacktestResults from '@/components/arb/BacktestResults';
 import SecurityScanPanel from '@/components/arb/SecurityScanPanel';

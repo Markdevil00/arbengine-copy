@@ -1,12 +1,10 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Network, RefreshCw, TrendingUp, Filter, GitBranch } from 'lucide-react';
+import { Network, RefreshCw, TrendingUp } from 'lucide-react';
 import { base44 } from '@/api/base44Client';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import RouterVisualization from '@/components/arb/RouterVisualization';
 import OpportunityLogTable from '@/components/arb/OpportunityLogTable';
-import { CHAIN_COLORS } from '@/lib/chainStyles';
 import { scanChain } from '@/lib/scanner';
 import { useConfig } from '@/hooks/useConfig';
 import { audit } from '@/lib/auditLog';

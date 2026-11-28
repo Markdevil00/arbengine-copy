@@ -1,7 +1,7 @@
 import React from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Activity, Zap, Gauge } from 'lucide-react';
-import { CHAIN_COLORS, CHAIN_DOT } from '@/lib/chainStyles';
+import { CHAIN_DOT } from '@/lib/chainStyles';
 
 export default function EngineStatus({ running, scanning, cycle, results }) {
   const chains = Object.values(results || {});

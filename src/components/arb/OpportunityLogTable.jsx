@@ -8,7 +8,6 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue
 } from '@/components/ui/select';
 import moment from 'moment';
-import { base44 } from '@/api/base44Client';
 
 const CHAIN_COLORS = {
   base: 'bg-blue-100 text-blue-700 border-blue-200',
