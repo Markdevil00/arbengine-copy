@@ -23,6 +23,21 @@ function formatUsd(units, dp = 12) {
 const baseToUsd = (baseUnits, decimals, priceUnits) =>
   (BigInt(baseUnits) * BigInt(priceUnits || 0)) / 10n ** BigInt(decimals);
 
+// The endpoint comes from a user-editable config record, so it is untrusted input to a
+// server-side fetch: only a public https host may be called, never a loopback, private,
+// link-local or cloud-metadata address (SSRF).
+function publicHttpsUrl(raw) {
+  let url;
+  try { url = new URL(String(raw || '').trim()); } catch { return null; }
+  if (url.protocol !== 'https:') return null;
+  if (url.username || url.password) return null;
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host || !host.includes('.')) return null;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':')) return null;
+  if (/(^|\.)(local|localhost|internal|localdomain|home\.arpa)$/.test(host)) return null;
+  return url.toString();
+}
+
 async function rpc(url, method, params) {
   const res = await fetch(url, {
     method: 'POST',
@@ -51,8 +66,8 @@ function settledProfit(receipt, executor) {
 
 async function finalizeTrade(base44, trade, cfg, now) {
   const executor = (cfg?.executor_contracts || {})[trade.chain];
-  const rpcUrl = (cfg?.rpc_urls || {})[trade.chain];
-  if (!rpcUrl) return { id: trade.id, outcome: 'skipped', reason: `no RPC endpoint for ${trade.chain}` };
+  const rpcUrl = publicHttpsUrl((cfg?.rpc_urls || {})[trade.chain]);
+  if (!rpcUrl) return { id: trade.id, outcome: 'skipped', reason: `no public HTTPS RPC endpoint for ${trade.chain}` };
 
   const receipt = await rpc(rpcUrl, 'eth_getTransactionReceipt', [trade.tx_hash]);
 

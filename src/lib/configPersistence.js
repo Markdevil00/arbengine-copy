@@ -69,10 +69,21 @@ export function readConfigCache(userId) {
   } catch { /* Unavailable storage is reported when the user saves. */ }
   return { config: sanitizeConfig({ ...DEFAULT_CONFIG }), pending: {} };
 }
+// Credentials never reach localStorage: they stay in module memory for this tab and are
+// restored from the synced account record on the next load. Any script in the page can read
+// localStorage, and unlike the session it would keep the keys forever.
+const SECRET_KEYS = ['rpc_provider_key', 'cdp_client_api_key'];
+function withoutSecrets(obj) {
+  if (!obj || typeof obj !== 'object') return obj;
+  const copy = { ...obj };
+  for (const key of SECRET_KEYS) delete copy[key];
+  return copy;
+}
 function writeCache(userId, cache) {
   memory.set(userId, cache);
   let storageError = '';
-  try { localStorage.setItem(configStorageKey(userId), JSON.stringify(cache)); }
+  const disk = { ...cache, config: withoutSecrets(cache.config), pending: withoutSecrets(cache.pending) };
+  try { localStorage.setItem(configStorageKey(userId), JSON.stringify(disk)); }
   catch { storageError = 'Browser storage is unavailable. Keep this tab open until account sync succeeds.'; }
   window.dispatchEvent(new CustomEvent('arb-config-change', { detail: userId }));
   return storageError;
