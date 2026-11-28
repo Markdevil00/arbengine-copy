@@ -67,10 +67,13 @@ export function priceResult(raw, ctx) {
   });
   const flashFee = (raw.amountIn * BigInt(provider.feeBps)) / 10000n;
   const gross = raw.finalOut - raw.amountIn;
+  const netBase = raw.finalOut - raw.amountIn - flashFee;
   const d = start.decimals;
   const grossUnits = baseToUsd(gross, d, priceUnits);
   const flashFeeUnits = baseToUsd(flashFee, d, priceUnits);
-  const netUnits = grossUnits - flashFeeUnits;
+  // Match settlement exactly: convert the final token-unit remainder once. Subtracting
+  // separately floored USD gross and premium can create a phantom 1e-12 USD of profit.
+  const netUnits = baseToUsd(netBase, d, priceUnits);
   const gas = estimateGasForRoute(steps, provider.provider, { chain: ctx.chain });
   const nativePriceUnits = BigInt(ctx.nativePriceUnits ?? usdUnits(nativeUsd || 0));
   const gasMultiplier = dynamicGasMultiplier(config, { hops: steps.length, congestion, latencyMs: ctx.latencyMs });

@@ -91,10 +91,19 @@ function logBigInt(value) {
   return Math.log(Number(significant)) + (text.length - significant.length) * Math.LN10;
 }
 
+// Keep tiny relative differences when large uint amounts are nearly equal. Subtracting
+// two separately rounded logarithms erased spreads smaller than Number's epsilon.
 export function logBigIntRatio(numerator, denominator) {
   const n = BigInt(numerator);
   const d = BigInt(denominator);
   if (n <= 0n || d <= 0n) return NaN;
+  if (n === d) return 0;
+
+  const difference = n > d ? n - d : d - n;
+  if (difference * 2n < d) {
+    const relative = Math.exp(logBigInt(difference) - logBigInt(d));
+    return n > d ? Math.log1p(relative) : Math.log1p(-relative);
+  }
   return logBigInt(n) - logBigInt(d);
 }
 
