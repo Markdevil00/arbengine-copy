@@ -1,8 +1,8 @@
 // Exact, block-aware USDC-anchored prices. USD-per-token values remain BigInt units
 // (1e-12 USD); floating-point values are display-only.
-import { quoteBatch } from './quotes';
-import { CHAINS } from './chainConfig';
-import { USD_SCALE, usdUnits, priceFromQuote, usdToBase, unitsToNumber } from './precise';
+import { quoteBatch } from './quotes.js';
+import { CHAINS } from './chainConfig.js';
+import { USD_SCALE, usdUnits, priceFromQuote, usdToBase, unitsToNumber } from './precise.js';
 
 const PROBE_USD = 100;
 const CACHE_TTL_MS = 15_000;
