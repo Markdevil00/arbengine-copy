@@ -42,8 +42,10 @@ function collect(prices, edges, quotes, inUsdUnits) {
   }
 }
 
-// Include every quote-routing and unit attribute in the identity. An edge-count-only or
-// token-pair-only key can otherwise reuse prices from a different router/pool definition.
+// Include every quote-routing and unit attribute in the identity. Prices from a different
+// RPC, block, token precision, or pool/router definition must never be reused.
+export const priceCacheKey = (rpcUrl, chain, blockTag, signature) => `${chain}:${rpcUrl}:${blockTag}:${signature}`;
+
 const signatureOf = (edges) => edges
   .map(edge => [
     edge.tokenIn.address.toLowerCase(), edge.tokenIn.decimals,
@@ -62,14 +64,16 @@ function remember(key, prices) {
   cache.set(key, { prices, at: Date.now() });
 }
 
-// A supplied blockTag pins every quote in both pricing rounds to one exact chain state.
-// Calls without a pinned block use a short local cache keyed by the full pool inventory.
-export async function probePrices(rpcUrl, chain, edges, { blockTag = 'latest', cacheTtlMs = CACHE_TTL_MS } = {}) {
+// Pinned block prices are deterministic and can be safely reused. `latest` is deliberately
+// uncached by default: a fast scan loop must not carry a price estimate across blocks/RPCs.
+// A positive TTL can still be supplied explicitly for an application-specific tradeoff.
+export async function probePrices(rpcUrl, chain, edges, { blockTag = 'latest', cacheTtlMs } = {}) {
   const signature = signatureOf(edges);
-  const key = `${chain}:${blockTag}:${signature}`;
-  const ttl = Number.isFinite(Number(cacheTtlMs)) ? Math.max(0, Number(cacheTtlMs)) : CACHE_TTL_MS;
+  const key = priceCacheKey(rpcUrl, chain, blockTag, signature);
+  const requestedTtl = cacheTtlMs == null ? (blockTag === 'latest' ? 0 : CACHE_TTL_MS) : Number(cacheTtlMs);
+  const ttl = Number.isFinite(requestedTtl) ? Math.max(0, requestedTtl) : 0;
   const cached = cache.get(key);
-  if (cached && Date.now() - cached.at < ttl) return cached.prices;
+  if (ttl > 0 && cached && Date.now() - cached.at < ttl) return cached.prices;
 
   const cc = CHAINS[chain];
   const anchor = cc?.tokens.USDC || cc?.tokens['USDC.e'] || cc?.tokens.USDT;
@@ -94,7 +98,7 @@ export async function probePrices(rpcUrl, chain, edges, { blockTag = 'latest', c
     }
   }
 
-  remember(key, prices);
+  if (ttl > 0) remember(key, prices);
   return prices;
 }
 
