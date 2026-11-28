@@ -61,8 +61,8 @@ export async function quoteBatch(rpcUrl, items, blockTag = 'latest') {
 }
 
 // Keyed variant used by discovery: one amount per edge, returns { edgeKey: quote } for live pools.
-export async function quoteMany(rpcUrl, edges, amountFor) {
-  const qs = await quoteBatch(rpcUrl, edges.map(e => ({ edge: e, amountIn: BigInt(amountFor(e)) })));
+export async function quoteMany(rpcUrl, edges, amountFor, blockTag = 'latest') {
+  const qs = await quoteBatch(rpcUrl, edges.map(e => ({ edge: e, amountIn: BigInt(amountFor(e)) })), blockTag);
   const quotes = {};
   qs.forEach((q, i) => { if (q.amountOut !== '0') quotes[edgeKey(edges[i])] = q; });
   return quotes;

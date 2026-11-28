@@ -42,8 +42,15 @@ function collect(prices, edges, quotes, inUsdUnits) {
   }
 }
 
+// Include every quote-routing and unit attribute in the identity. An edge-count-only or
+// token-pair-only key can otherwise reuse prices from a different router/pool definition.
 const signatureOf = (edges) => edges
-  .map(edge => `${edge.tokenIn.address.toLowerCase()}>${edge.tokenOut.address.toLowerCase()}:${edge.dexId}:${edge.fee}:${edge.stable ? 1 : 0}`)
+  .map(edge => [
+    edge.tokenIn.address.toLowerCase(), edge.tokenIn.decimals,
+    edge.tokenOut.address.toLowerCase(), edge.tokenOut.decimals,
+    edge.dexId, edge.fee, edge.stable ? 1 : 0,
+    edge.router?.toLowerCase() || '', edge.quoter?.toLowerCase() || '', edge.factory?.toLowerCase() || '',
+  ].join(':'))
   .sort()
   .join('|');
 
@@ -56,13 +63,13 @@ function remember(key, prices) {
 }
 
 // A supplied blockTag pins every quote in both pricing rounds to one exact chain state.
-// Calls without a pinned block use a short local cache keyed by the full pool inventory;
-// this avoids repeating expensive price discovery during rapid scan cycles.
+// Calls without a pinned block use a short local cache keyed by the full pool inventory.
 export async function probePrices(rpcUrl, chain, edges, { blockTag = 'latest', cacheTtlMs = CACHE_TTL_MS } = {}) {
   const signature = signatureOf(edges);
   const key = `${chain}:${blockTag}:${signature}`;
+  const ttl = Number.isFinite(Number(cacheTtlMs)) ? Math.max(0, Number(cacheTtlMs)) : CACHE_TTL_MS;
   const cached = cache.get(key);
-  if (cached && Date.now() - cached.at < cacheTtlMs) return cached.prices;
+  if (cached && Date.now() - cached.at < ttl) return cached.prices;
 
   const cc = CHAINS[chain];
   const anchor = cc?.tokens.USDC || cc?.tokens['USDC.e'] || cc?.tokens.USDT;

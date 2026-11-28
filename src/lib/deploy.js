@@ -2,7 +2,7 @@
 // bytecode, smart-account, settings, and nonce state are not mutated by prediction.
 import { strip, kek } from './abi';
 import { CHAINS } from './chainConfig';
-import { rpc, isContract, getTxReceipt, getNonce, estimateGas } from './rpcProvider';
+import { rpc, isContract, getTxReceipt, getNonce, estimateGas, chainId as getChainId } from './rpcProvider';
 import { encodeConstructorArgs } from './executorAbi';
 import { submitSponsoredCall, getSmartAccountAddress, CREATE2_PROXY } from './paymaster';
 import { cdpEndpoint, isWalletAddress } from '@/lib/cdpPolicy';
@@ -15,19 +15,34 @@ import { SUPPORTED_CHAIN_IDS } from './supportedChains';
 export const LAUNCH_SALT = '0x' + '0'.repeat(63) + '1';
 export const launchSalt = () => LAUNCH_SALT;
 const ZERO = '0x0000000000000000000000000000000000000000';
+const ADDRESS = /^0x[\da-f]{40}$/i;
+const BYTECODE = /^0x(?:[\da-f]{2})+$/i;
 
 export function compileContract() {
   return loadArtifact().then(a => ({ bytecode: a.bytecode, abi: a.abi, version: a.version + ' (verified build)' }));
 }
 
-export async function predictCreate2Address(_rpcUrl, owner, aavePool, balancerVault, profitReceiver, bytecode, salt) {
-  const initCode = strip(bytecode) + strip(encodeConstructorArgs(owner, aavePool, balancerVault, profitReceiver));
-  const initHash = kek(initCode);
-  const saltWord = strip(salt).padStart(64, '0');
-  return '0x' + kek('ff' + strip(CREATE2_PROXY) + saltWord + initHash).slice(-40);
+function validateLaunchInputs(owner, aavePool, balancerVault, profitReceiver, bytecode, salt) {
+  for (const [label, address] of Object.entries({ owner, aavePool, balancerVault, profitReceiver })) {
+    if (!ADDRESS.test(address || '')) throw new Error(`Invalid ${label} address for CREATE2 deployment.`);
+  }
+  if (!isWalletAddress(owner) || !isWalletAddress(profitReceiver)) throw new Error('Owner and profit destination must be valid, nonzero wallet addresses.');
+  if (!BYTECODE.test(bytecode || '')) throw new Error('The verified executor bytecode is missing or malformed.');
+  if (!/^0x[\da-f]{64}$/i.test(salt || '')) throw new Error('CREATE2 salt must be exactly 32 bytes.');
 }
 
-async function requireCreate2Factory(rpcUrl) {
+export async function predictCreate2Address(_rpcUrl, owner, aavePool, balancerVault, profitReceiver, bytecode, salt) {
+  validateLaunchInputs(owner, aavePool, balancerVault, profitReceiver, bytecode, salt);
+  const initCode = strip(bytecode) + strip(encodeConstructorArgs(owner, aavePool, balancerVault, profitReceiver));
+  const initHash = kek(initCode);
+  return '0x' + kek('ff' + strip(CREATE2_PROXY) + strip(salt) + initHash).slice(-40);
+}
+
+async function requireCreate2Factory(rpcUrl, chain) {
+  const expected = CHAINS[chain]?.id;
+  if (!expected || !SUPPORTED_CHAIN_IDS.includes(chain)) throw new Error(`Unsupported mainnet ${chain}; deployment is blocked.`);
+  const actual = await getChainId(rpcUrl);
+  if (actual !== expected) throw new Error(`RPC network mismatch for ${chain}: expected chain ${expected}, received ${actual}. No transaction was submitted.`);
   if (!(await isContract(rpcUrl, CREATE2_PROXY))) {
     throw new Error(`CREATE2 factory ${CREATE2_PROXY} is not deployed on this mainnet. Deployment is blocked; use a verified factory for that chain.`);
   }
@@ -53,7 +68,9 @@ async function feeData(rpcUrl) {
 }
 
 export async function deployViaCdp({ config, chain = 'base', cdpUrl, rpcUrl, owner, ownerPriv, bytecode, aavePool, balancerVault, profitReceiver, addLog, chainId = 8453 }) {
-  await requireCreate2Factory(rpcUrl);
+  if (CHAINS[chain]?.id !== chainId) throw new Error(`Selected chain ${chain} does not match configured chain ID ${chainId}.`);
+  if (!ADDRESS.test(owner || '') || !ownerPriv) throw new Error('Unlock the existing signer before requesting sponsored deployment.');
+  await requireCreate2Factory(rpcUrl, chain);
   const account = await getSmartAccountAddress(rpcUrl, owner);
   const predicted = await predictCreate2Address(rpcUrl, account, aavePool, balancerVault, profitReceiver, bytecode, LAUNCH_SALT);
   if (await isContract(rpcUrl, predicted)) {
@@ -77,8 +94,9 @@ export async function deployViaEoa({ chain, config, signer, bytecode, aavePool, 
   const cc = CHAINS[chain];
   if (!cc || !SUPPORTED_CHAIN_IDS.includes(chain)) throw new Error(`Unsupported mainnet ${chain}.`);
   const rpcUrl = config.rpc_urls[chain];
+  if (!signer?.address || !signer?.priv) throw new Error('Unlock the existing signer for this session before deployment.');
+  await requireCreate2Factory(rpcUrl, chain);
   const owner = signer.address;
-  await requireCreate2Factory(rpcUrl);
   const predicted = await predictCreate2Address(rpcUrl, owner, aavePool, balancerVault, profitReceiver, bytecode, LAUNCH_SALT);
   if (await isContract(rpcUrl, predicted)) return { address: predicted, txHash: '', alreadyLaunched: true };
   const initCode = strip(bytecode) + strip(encodeConstructorArgs(owner, aavePool, balancerVault, profitReceiver));
@@ -107,6 +125,7 @@ export async function deployExecutor({ chain, config, signer, bytecode, addLog }
   const { aavePool, balancerVault } = providerAddresses(chain);
   const profitReceiver = config.profit_destination_wallet;
   if (!isWalletAddress(profitReceiver)) throw new Error('Save a valid profit destination wallet before deploying.');
+  if (!signer?.address || !signer?.priv) throw new Error('Unlock the existing signer for this session before deployment.');
   const endpoint = paymasterUrl(config, chain);
   const mode = chainMode(config, chain);
   const canSponsor = mode !== 'direct_eoa' && !!endpoint;
@@ -117,7 +136,6 @@ export async function deployExecutor({ chain, config, signer, bytecode, addLog }
       addLog, chainId: cc.id,
     });
   }
-  if (!signer?.address || !signer?.priv) throw new Error(`Unlock the signer and configure a compatible sponsor or Direct EOA for ${chain}.`);
   const out = await deployViaEoa({ chain, config, signer, bytecode, aavePool, balancerVault, profitReceiver, addLog });
   return out.address;
 }
