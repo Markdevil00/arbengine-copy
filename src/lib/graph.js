@@ -7,7 +7,9 @@ export function buildEdges(chain, enabledDexes, tokenWhitelist, tokenBlacklist, 
   const allTokens = [...Object.values(cc.tokens), ...extraTokens];
   const tokens = allTokens.filter(t => {
     if (tokenBlacklist.includes(t.symbol)) return false;
-    if (tokenWhitelist.length > 0 && !tokenWhitelist.includes(t.symbol)) return false;
+    // Explicit priority custom inputs remain in the scan even when a symbol whitelist is
+    // configured. A blacklist is still authoritative and can intentionally disable one.
+    if (!t.priority && tokenWhitelist.length > 0 && !tokenWhitelist.includes(t.symbol)) return false;
     return true;
   });
   const edges = [];
@@ -46,31 +48,53 @@ export function bestEdges(edges, quotes) {
   return best;
 }
 
+// Round-robin cycle cap across starting tokens prevents a dense built-in-token region from
+// consuming the entire enumeration allowance before a custom priority token is considered.
 export function enumerateCycles(best, startAddrs, maxHops, maxCycles = 4000) {
-  const starts = startAddrs.map(s => s.toLowerCase());
+  const starts = [...new Set(startAddrs.map(s => s.toLowerCase()))];
   const out = [];
-  const path = [];
-  const seen = new Set();
   const adj = {};
+  const priority = new Set();
   for (const k of Object.keys(best)) {
-    const [from, to] = k.split('-');
+    const edge = best[k].edge;
+    const from = edge.tokenIn.address.toLowerCase();
+    const to = edge.tokenOut.address.toLowerCase();
+    if (edge.tokenIn.priority) priority.add(from);
+    if (edge.tokenOut.priority) priority.add(to);
     (adj[from] = adj[from] || []).push([to, k]);
   }
-  function dfs(cur, start) {
-    if (out.length >= maxCycles) return;
-    if (path.length >= 1 && best[`${cur}-${start}`]) out.push([...path, best[`${cur}-${start}`].edge]);
-    if (path.length + 1 >= maxHops) return;
-    for (const [to, k] of adj[cur] || []) {
-      if (out.length >= maxCycles) break;
-      if (to === start || seen.has(to)) continue;
-      seen.add(to);
-      path.push(best[k].edge);
-      dfs(to, start);
-      path.pop();
-      seen.delete(to);
+  // Include all priority inputs in the start inventory, even if they are not built-in tokens.
+  // A bounded quota per start gives each token a chance in every scan rather than letting a
+  // high-degree asset starve the remainder of the inventory.
+  const orderedStarts = [...priority, ...starts.filter(s => !priority.has(s))];
+  if (!orderedStarts.length) return out;
+  const quota = Math.max(1, Math.floor(maxCycles / orderedStarts.length));
+
+  for (const start of orderedStarts) {
+    const path = [];
+    const seen = new Set([start]);
+    let found = 0;
+    function dfs(cur) {
+      if (found >= quota) return;
+      if (path.length >= 1 && best[`${cur}-${start}`]) {
+        out.push([...path, best[`${cur}-${start}`].edge]);
+        found++;
+        if (found >= quota) return;
+      }
+      if (path.length + 1 >= maxHops) return;
+      for (const [to, k] of adj[cur] || []) {
+        if (to === start || seen.has(to)) continue;
+        seen.add(to);
+        path.push(best[k].edge);
+        dfs(to);
+        path.pop();
+        seen.delete(to);
+        if (found >= quota) break;
+      }
     }
+    dfs(start);
+    if (out.length >= maxCycles) break;
   }
-  for (const s of starts) { seen.clear(); dfs(s, s); }
   return out;
 }
 

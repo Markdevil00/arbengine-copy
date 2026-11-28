@@ -54,9 +54,7 @@ export async function verifyToken(rpcUrl, address) {
 
   const isProxy = impl !== '0x0000000000000000000000000000000000000000' && impl !== '0x';
   let implVerified = false;
-  if (isProxy) {
-    implVerified = await isContract(rpcUrl, impl);
-  }
+  if (isProxy) implVerified = await isContract(rpcUrl, impl);
 
   return {
     valid: true,
@@ -69,23 +67,35 @@ export async function verifyToken(rpcUrl, address) {
     implementation: isProxy ? impl : null,
     implVerified,
     verified: true,
+    // Provisioned tokens are automatically placed in the scanner's priority inventory.
+    priority: true,
   };
 }
 
 // Get the merged token set for a chain: built-in tokens + custom provisioned tokens.
+// A duplicate symbol is disambiguated in the scan-only record so the scanner's legacy
+// symbol check cannot accidentally discard a distinct custom contract.
 export function getMergedTokens(chain, config) {
   const cc = CHAINS[chain];
   if (!cc) return [];
   const built = Object.values(cc.tokens);
   const custom = (config?.custom_tokens?.[chain] || []).filter(t => t.verified && t.address);
-  // Deduplicate by address (case-insensitive).
   const seen = new Set(built.map(t => t.address.toLowerCase()));
   const merged = [...built];
   for (const t of custom) {
-    if (!seen.has(t.address.toLowerCase())) {
-      merged.push({ address: t.address, decimals: t.decimals, symbol: t.symbol, name: t.name || t.symbol });
-      seen.add(t.address.toLowerCase());
-    }
+    const address = t.address.toLowerCase();
+    if (seen.has(address)) continue;
+    const symbolCollision = built.some(b => b.symbol.toLowerCase() === String(t.symbol).toLowerCase());
+    merged.push({
+      address: t.address,
+      decimals: t.decimals,
+      symbol: symbolCollision ? `${t.symbol}·${t.address.slice(2, 6)}` : t.symbol,
+      displaySymbol: t.symbol,
+      name: t.name || t.symbol,
+      priority: true,
+      custom: true,
+    });
+    seen.add(address);
   }
   return merged;
 }
@@ -94,10 +104,12 @@ export function getMergedTokens(chain, config) {
 export function addCustomToken(config, chain, tokenInfo) {
   const custom = { ...(config.custom_tokens || {}) };
   const list = [...(custom[chain] || [])];
+  // Every user-provisioned token is a priority scan input by default.
+  const prioritized = { ...tokenInfo, priority: true };
   // Replace if same address already exists.
   const idx = list.findIndex(t => t.address.toLowerCase() === tokenInfo.address.toLowerCase());
-  if (idx >= 0) list[idx] = tokenInfo;
-  else list.push(tokenInfo);
+  if (idx >= 0) list[idx] = prioritized;
+  else list.push(prioritized);
   custom[chain] = list;
   return { ...config, custom_tokens: custom };
 }
