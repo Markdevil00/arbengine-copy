@@ -124,9 +124,16 @@
       "created_by_id": "{{user.id}}"
     },
     "read": {
-      "user_condition": {
-        "role": "user"
-      }
+      "$or": [
+        {
+          "created_by_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
     },
     "update": {
       "created_by_id": "{{user.id}}"
