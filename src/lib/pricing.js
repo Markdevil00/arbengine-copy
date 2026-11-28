@@ -1,17 +1,17 @@
-// USDC-anchored on-chain price oracle. Probes $100 of the stable anchor → every
-// token through every live pool (then wrapped-native → remaining tokens) and takes
-// the lower-median across pools, so one dead or skewed pool can't distort a price.
-// Prices are carried as exact BigInt USD-per-whole-token units (1e-12 USD), and the
-// float `usd` field is only a display derivative.
+// Exact, block-aware USDC-anchored prices. USD-per-token values remain BigInt units
+// (1e-12 USD); floating-point values are display-only.
 import { quoteBatch } from './quotes';
 import { CHAINS } from './chainConfig';
 import { USD_SCALE, usdUnits, priceFromQuote, usdToBase, unitsToNumber } from './precise';
 
 const PROBE_USD = 100;
+const CACHE_TTL_MS = 15_000;
+const MAX_CACHE_ENTRIES = 24;
+const cache = new Map();
 
-const lowerMedian = (arr) => {
-  const s = [...arr].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  return s[Math.floor((s.length - 1) / 2)];
+const lowerMedian = (values) => {
+  const sorted = [...values].sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
+  return sorted[Math.floor((sorted.length - 1) / 2)];
 };
 
 const priceUnitsOf = (price) => {
@@ -23,50 +23,75 @@ const priceUnitsOf = (price) => {
 };
 
 export function usdToBaseUnits(usd, price, decimals) {
-  const units = usdUnits(usd);
-  return usdToBase(units, decimals, priceUnitsOf(price));
+  return usdToBase(usdUnits(usd), decimals, priceUnitsOf(price));
 }
 
 function collect(prices, edges, quotes, inUsdUnits) {
   const byToken = {};
-  edges.forEach((e, i) => {
-    const out = BigInt(quotes[i]?.amountOut || 0);
+  edges.forEach((edge, index) => {
+    const out = BigInt(quotes[index]?.amountOut || 0);
     if (out <= 0n) return;
-    const priceUnits = priceFromQuote(inUsdUnits, out, e.tokenOut.decimals);
+    const priceUnits = priceFromQuote(inUsdUnits, out, edge.tokenOut.decimals);
     if (priceUnits <= 0n) return;
-    const a = e.tokenOut.address.toLowerCase();
-    (byToken[a] = byToken[a] || { token: e.tokenOut, list: [] }).list.push(priceUnits);
+    const address = edge.tokenOut.address.toLowerCase();
+    (byToken[address] ||= { token: edge.tokenOut, values: [] }).values.push(priceUnits);
   });
-  for (const [a, v] of Object.entries(byToken)) {
-    const priceUnits = lowerMedian(v.list);
-    prices[a] = { usd: unitsToNumber(priceUnits), priceUnits, token: v.token, sources: v.list.length };
+  for (const [address, entry] of Object.entries(byToken)) {
+    const priceUnits = lowerMedian(entry.values);
+    prices[address] = { usd: unitsToNumber(priceUnits), priceUnits, token: entry.token, sources: entry.values.length };
   }
 }
 
-export async function probePrices(rpcUrl, chain, edges) {
+const signatureOf = (edges) => edges
+  .map(edge => `${edge.tokenIn.address.toLowerCase()}>${edge.tokenOut.address.toLowerCase()}:${edge.dexId}:${edge.fee}:${edge.stable ? 1 : 0}`)
+  .sort()
+  .join('|');
+
+function remember(key, prices) {
+  if (cache.size >= MAX_CACHE_ENTRIES && !cache.has(key)) {
+    const oldest = [...cache.entries()].sort((a, b) => a[1].at - b[1].at)[0];
+    if (oldest) cache.delete(oldest[0]);
+  }
+  cache.set(key, { prices, at: Date.now() });
+}
+
+// A supplied blockTag pins every quote in both pricing rounds to one exact chain state.
+// Calls without a pinned block use a short local cache keyed by the full pool inventory;
+// this avoids repeating expensive price discovery during rapid scan cycles.
+export async function probePrices(rpcUrl, chain, edges, { blockTag = 'latest', cacheTtlMs = CACHE_TTL_MS } = {}) {
+  const signature = signatureOf(edges);
+  const key = `${chain}:${blockTag}:${signature}`;
+  const cached = cache.get(key);
+  if (cached && Date.now() - cached.at < cacheTtlMs) return cached.prices;
+
   const cc = CHAINS[chain];
-  const anchor = cc.tokens.USDC || cc.tokens['USDC.e'] || cc.tokens.USDT;
+  const anchor = cc?.tokens.USDC || cc?.tokens['USDC.e'] || cc?.tokens.USDT;
   if (!anchor) return {};
-  const A = anchor.address.toLowerCase();
-  const prices = { [A]: { usd: 1, priceUnits: USD_SCALE, token: anchor, sources: 1 } };
+  const anchorAddress = anchor.address.toLowerCase();
+  const prices = { [anchorAddress]: { usd: 1, priceUnits: USD_SCALE, token: anchor, sources: 1 } };
   const probeUnits = usdUnits(PROBE_USD);
 
-  // Round 1: anchor → every other token.
-  const anchorAmt = usdToBase(probeUnits, anchor.decimals, USD_SCALE);
-  const r1 = edges.filter(e => e.tokenIn.address.toLowerCase() === A && e.tokenOut.address.toLowerCase() !== A);
-  const q1 = await quoteBatch(rpcUrl, r1.map(edge => ({ edge, amountIn: anchorAmt })));
-  collect(prices, r1, q1, probeUnits);
+  const anchorEdges = edges.filter(edge => edge.tokenIn.address.toLowerCase() === anchorAddress && edge.tokenOut.address.toLowerCase() !== anchorAddress);
+  const anchorAmount = usdToBase(probeUnits, anchor.decimals, USD_SCALE);
+  const anchorQuotes = await quoteBatch(rpcUrl, anchorEdges.map(edge => ({ edge, amountIn: anchorAmount })), blockTag);
+  collect(prices, anchorEdges, anchorQuotes, probeUnits);
 
-  // Round 2: wrapped native → tokens still unpriced.
-  const W = cc.wrappedNative.toLowerCase();
-  const wp = prices[W];
-  if (wp) {
-    const wAmt = usdToBase(probeUnits, wp.token.decimals, wp.priceUnits);
-    const r2 = edges.filter(e => e.tokenIn.address.toLowerCase() === W && !prices[e.tokenOut.address.toLowerCase()]);
-    if (r2.length && wAmt > 0n) {
-      const q2 = await quoteBatch(rpcUrl, r2.map(edge => ({ edge, amountIn: wAmt })));
-      collect(prices, r2, q2, probeUnits);
+  const wrappedAddress = cc.wrappedNative.toLowerCase();
+  const wrappedPrice = prices[wrappedAddress];
+  if (wrappedPrice) {
+    const amount = usdToBase(probeUnits, wrappedPrice.token.decimals, wrappedPrice.priceUnits);
+    const wrappedEdges = edges.filter(edge => edge.tokenIn.address.toLowerCase() === wrappedAddress && !prices[edge.tokenOut.address.toLowerCase()]);
+    if (wrappedEdges.length && amount > 0n) {
+      const wrappedQuotes = await quoteBatch(rpcUrl, wrappedEdges.map(edge => ({ edge, amountIn: amount })), blockTag);
+      collect(prices, wrappedEdges, wrappedQuotes, probeUnits);
     }
   }
+
+  remember(key, prices);
   return prices;
+}
+
+export function clearPriceCache(chain) {
+  if (!chain) cache.clear();
+  else for (const key of cache.keys()) if (key.startsWith(`${chain}:`)) cache.delete(key);
 }
