@@ -1,7 +1,6 @@
 import React from 'react';
 import { CHAINS } from '@/lib/chainConfig';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Label } from '@/components/ui/label';
 
 const CHAIN_COLORS = {
   base: 'bg-blue-500',

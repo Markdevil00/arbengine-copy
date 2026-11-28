@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { base44 } from '@/api/base44Client';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { RefreshCw, Route as RouteIcon, Layers, Sigma, Activity, Trophy, Copy } from 'lucide-react';
+import { RefreshCw, Route as RouteIcon, Layers, Activity, Trophy, Copy } from 'lucide-react';
 import { analyzeRouteSuccess, analyzePoolImbalances, analyzeLongTail, condensedStatArb, recommendRoutes } from '@/lib/routeReport';
 import RouteSuccessTable from '@/components/arb/RouteSuccessTable';
 import PoolImbalancePanel from '@/components/arb/PoolImbalancePanel';

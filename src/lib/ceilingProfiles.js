@@ -24,7 +24,7 @@ export const CEILING_PROFILES = {
     blurb: 'Highest inclusion bid on the smallest guard: cheap loops only, fast blocks.',
   },
   whale: {
-    label: 'Whale', max_hops: 4, slippage_bps: 45, gas_multiplier: 1.2, max_gas_limit: 2000000,
+    label: 'Whale', max_hops: 4, slippage_bps: 45, gas_multiplier: 1.2, max_gas_limit: 0,
     blurb: 'Largest gas budget and roomier slippage for big notionals.',
   },
 };

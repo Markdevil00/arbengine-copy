@@ -1,7 +1,7 @@
 import React from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Play, FlaskConical, CheckCircle2, XCircle, Loader2 } from 'lucide-react';
+import { Play, FlaskConical, CheckCircle2, XCircle } from 'lucide-react';
 import { CHAIN_COLORS, STATUS_COLORS } from '@/lib/chainStyles';
 import { formatRoute } from '@/lib/format';
 

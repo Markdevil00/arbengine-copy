@@ -1,6 +1,5 @@
 import React from 'react';
 import { Rocket, Server, Clock, Zap } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
 
 export default function BuilderPlusWizard() {
   return (
