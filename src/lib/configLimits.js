@@ -4,14 +4,14 @@ import { SUPPORTED_CHAIN_IDS } from './supportedChains';
 export { DEFAULT_CONFIG };
 
 export const CONFIG_LIMITS = {
-  max_hops: { min: 2, max: 4, step: 1, recommended: 4, range: '2 – 4 hops', impact: 'More hops capture more spread but add gas and pool risk.' },
+  max_hops: { min: 2, max: 4, step: 1, recommended: 3, range: '2 – 4 hops', impact: 'More hops capture more spread but add gas and pool risk.' },
   slippage_tolerance_bps: { min: 1, max: 150, step: 1, recommended: 30, range: '1 – 150 bps', impact: 'Per-hop minimum output; not a profit gate.' },
   scan_interval_ms: { min: 2000, max: 60000, step: 500, recommended: 3000, range: '2s – 60s', impact: 'How often a chain is re-quoted.' },
   gas_multiplier: { min: 1, max: 3, step: 0.05, recommended: 1.15, range: '1.0× – 3.0×', impact: 'Headroom on gas estimates.' },
-  max_gas_limit: { min: 0, max: 0, step: 0, recommended: 0, range: '0 = no application ceiling', impact: 'No product gas ceiling; chain, RPC and bundler rules still apply.' },
+  max_gas_limit: { min: 10000, max: Infinity, step: 1000, recommended: Infinity, range: '0 = no application ceiling', impact: 'No product gas ceiling; chain, RPC and bundler rules still apply.' },
   max_trade_size_usd: { min: 0, max: Infinity, step: 100, recommended: 0, range: '0 = no user cap', impact: '0 lets sizing use the available borrowable liquidity ceiling.' },
-  min_trade_size_usd: { min: 0.01, max: 100, step: 0.01, recommended: 0.01, range: '0.01 – 100 USD', impact: 'Smallest notional considered by the sizing sweep.' },
-  probe_size_usd: { min: 0.01, max: 1000, step: 1, recommended: 10, range: '0.01 – 1,000 USD', impact: 'Discovery quote size.' },
+  min_trade_size_usd: { min: 0.01, max: 500, step: 0.01, recommended: 0.01, range: '0.01 – 100 USD', impact: 'Smallest notional considered by the sizing sweep.' },
+  probe_size_usd: { min: 0.01, max: 1000, step: 0.10, recommended: 10, range: '0.01 – 1,000 USD', impact: 'Discovery quote size.' },
   size_grid_points: { min: 4, max: 24, step: 1, recommended: 14, range: '4 – 24 sizes', impact: 'Number of sizes quoted per route.' },
   verify_limit: { min: 8, max: 400, step: 8, recommended: 96, range: '8 – 400 loops', impact: 'Routes verified per scan.' },
   max_plans_per_chain: { min: 1, max: 40, step: 1, recommended: 12, range: '1 – 40 routes', impact: 'Routes sized per chain per cycle.' },
@@ -19,7 +19,7 @@ export const CONFIG_LIMITS = {
   dead_pool_ttl_ms: { min: 0, max: 3600000, step: 30000, recommended: 600000, range: '0 – 3,600,000 ms', impact: 'Retry interval for pools that return no quote.' },
   persistence_polls: { min: 1, max: 10, step: 1, recommended: 3, range: '1 – 10 polls', impact: 'Independent polls required to confirm a divergence.' },
   persistence_window_ms: { min: 0, max: 60000, step: 500, recommended: 6000, range: '0s – 60s', impact: 'Minimum confirmation window.' },
-  persistence_retention_bps: { min: 1000, max: 10000, step: 100, recommended: 6000, range: '10% – 100%', impact: 'Opening spread retention required.' },
+  persistence_retention_bps: { min: 1000, max: 10000, step: 100, recommended: 3000, range: '10% – 100%', impact: 'Opening spread retention required.' },
 };
 
 export const PROFITABLE_DEFAULTS = {
@@ -44,18 +44,18 @@ export function sanitizeConfig(input) {
   const sizeCap = Number(c.max_trade_size_usd);
   c.max_trade_size_usd = Number.isFinite(sizeCap) && sizeCap > 0 ? sizeCap : 0;
   const num = (v, d) => Number.isFinite(Number(v)) ? Number(v) : d;
-  c.min_trade_size_usd = clamp(num(c.min_trade_size_usd, 0.01), 0.01, 100);
-  c.probe_size_usd = clamp(num(c.probe_size_usd, 10), 0.01, 1000);
+  c.min_trade_size_usd = clamp(num(c.min_trade_size_usd, 0.01), 0.01, 500);
+  c.probe_size_usd = clamp(num(c.probe_size_usd, .80), 0.01, 1000);
   c.size_grid_points = clamp(Math.floor(num(c.size_grid_points, 14)), 4, 24);
-  c.verify_limit = clamp(Math.floor(num(c.verify_limit, 96)), 8, 400);
+  c.verify_limit = clamp(Math.floor(num(c.verify_limit, 66)), 8, 400);
   c.max_plans_per_chain = clamp(Math.floor(num(c.max_plans_per_chain, 12)), 1, 40);
-  c.price_cache_ms = clamp(Math.floor(num(c.price_cache_ms, 60000)), 0, 600000);
-  c.dead_pool_ttl_ms = clamp(Math.floor(num(c.dead_pool_ttl_ms, 600000)), 0, 3600000);
+  c.price_cache_ms = clamp(Math.floor(num(c.price_cache_ms, 40000)), 0, 600000);
+  c.dead_pool_ttl_ms = clamp(Math.floor(num(c.dead_pool_ttl_ms, 60000)), 0, 3600000);
   c.dynamic_params = c.dynamic_params !== false;
-  c.max_hops = clamp(Math.floor(Number(c.max_hops) || 4), 2, 4);
+  c.max_hops = clamp(Math.floor(Number(c.max_hops) || 3), 2, 4);
   c.slippage_tolerance_bps = clamp(Math.floor(Number(c.slippage_tolerance_bps) || 30), 1, 150);
   c.scan_interval_ms = clamp(Math.floor(Number(c.scan_interval_ms) || 3000), 2000, 60000);
-  c.gas_multiplier = clamp(Number(c.gas_multiplier) || 1.15, 1, 3);
+  c.gas_multiplier = clamp(Number(c.gas_multiplier) || 1.15, 1, 5);
   c.max_gas_limit = 0;
   c.persistence_polls = clamp(Math.floor(Number(c.persistence_polls) || 3), 1, 10);
   c.persistence_window_ms = clamp(Math.floor(Number(c.persistence_window_ms ?? 6000)), 0, 60000);
