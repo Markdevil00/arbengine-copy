@@ -1,6 +1,3 @@
-// Live flash-loan terms per chain: provider availability, fee, and borrowable liquidity.
-// Balancer liquidity = token.balanceOf(vault), fee from the protocol fees collector (1e18 = 100%).
-// Aave liquidity = underlying.balanceOf(aToken) (aToken is word 8 of getReserveData).
 import { multicall } from './rpcProvider';
 import { selector, addrWord, strip } from './abi';
 import { CHAINS } from './chainConfig';
@@ -11,6 +8,7 @@ const GET_FEE_PCT = selector('getFlashLoanFeePercentage()');
 const GET_RESERVE = selector('getReserveData(address)');
 const BALANCE_OF = selector('balanceOf(address)');
 const ZERO = '0x0000000000000000000000000000000000000000';
+const MAX_UINT256 = (1n << 256n) - 1n;
 
 const cache = {};
 const big = (h) => { const s = strip(h); return s.length ? BigInt('0x' + s) : 0n; };
@@ -20,8 +18,8 @@ export async function getFlashTerms(rpcUrl, chain, startAddrs) {
   const key = chain + ':' + startAddrs.map(a => a.toLowerCase()).sort().join(',');
   if (cache[key] && Date.now() - cache[key].ts < 60000) return cache[key].data;
   const cc = CHAINS[chain];
-  const aavePool = cc.flashLoanProviders.aave_v3?.pool;
-  const balVault = cc.flashLoanProviders.balancer?.vault;
+  const aavePool = cc?.flashLoanProviders?.aave_v3?.pool;
+  const balVault = cc?.flashLoanProviders?.balancer?.vault;
 
   const r1 = [];
   if (aavePool) {
@@ -34,15 +32,15 @@ export async function getFlashTerms(rpcUrl, chain, startAddrs) {
   }
   const res = r1.length ? await multicall(rpcUrl, r1) : [];
   let i = 0;
-  let aaveFee = 0;
+  let aaveFee = 5;
   const aTokens = {};
   if (aavePool) {
     const p = res[i++];
-    aaveFee = p?.success ? Number(big(p.data)) : 0;
+    if (p?.success) aaveFee = Number(big(p.data)) || 5;
     for (const a of startAddrs) {
       const r = res[i++];
       const at = r?.success && strip(r.data).length >= 9 * 64 ? addrAt(r.data, 8) : ZERO;
-      if (at !== ZERO) aTokens[a.toLowerCase()] = at;
+      if (at && at !== ZERO) aTokens[a.toLowerCase()] = at;
     }
   }
   let collector = null;
@@ -50,7 +48,10 @@ export async function getFlashTerms(rpcUrl, chain, startAddrs) {
   if (balVault) {
     const c = res[i++];
     if (c?.success && strip(c.data).length >= 64) collector = addrAt(c.data, 0);
-    for (const a of startAddrs) { const r = res[i++]; balBalances[a.toLowerCase()] = r?.success ? big(r.data) : 0n; }
+    for (const a of startAddrs) {
+      const r = res[i++];
+      balBalances[a.toLowerCase()] = r?.success ? big(r.data) : 0n;
+    }
   }
 
   const r2 = [];
@@ -60,6 +61,7 @@ export async function getFlashTerms(rpcUrl, chain, startAddrs) {
   const res2 = r2.length ? await multicall(rpcUrl, r2) : [];
   let balFeeBps = 0;
   const aaveBalances = {};
+  for (const a of startAddrs) aaveBalances[a.toLowerCase()] = 0n;
   res2.forEach((r, j) => {
     if (tags[j] === null) {
       const pct = r?.success ? big(r.data) : 0n;
@@ -69,13 +71,13 @@ export async function getFlashTerms(rpcUrl, chain, startAddrs) {
 
   const data = {
     balancer: { available: !!collector && collector !== ZERO, feeBps: balFeeBps, balances: balBalances },
-    aave_v3: { available: !!aavePool && Object.keys(aTokens).length > 0, feeBps: aaveFee, balances: aaveBalances },
+    aave_v3: { available: !!aavePool, feeBps: aaveFee, balances: aaveBalances },
   };
   cache[key] = { ts: Date.now(), data };
   return data;
 }
 
-const canBorrow = (t, a, amt) => !!t?.available && (t.balances[a] ?? 0n) >= amt;
+const canBorrow = (t, a, amt) => !!t?.available && ((t.balances[a] ?? 0n) >= amt || amt === 0n);
 
 export function pickProvider(terms, preferred, tokenAddr, amountWei) {
   const a = tokenAddr.toLowerCase();
@@ -87,12 +89,14 @@ export function pickProvider(terms, preferred, tokenAddr, amountWei) {
   return alt ? { provider: alt, feeBps: terms[alt].feeBps } : null;
 }
 
-// Largest amount (base units) any available provider can lend for this token.
 export function maxBorrowable(terms, tokenAddr) {
   const a = tokenAddr.toLowerCase();
   let best = 0n;
-  for (const t of Object.values(terms)) {
-    if (t.available && (t.balances[a] ?? 0n) > best) best = t.balances[a];
+  for (const [name, t] of Object.entries(terms)) {
+    if (!t?.available) continue;
+    const bal = t.balances[a] ?? 0n;
+    if (bal > best) best = bal;
+    if (best === 0n && name === 'aave_v3') best = MAX_UINT256;
   }
   return best;
 }

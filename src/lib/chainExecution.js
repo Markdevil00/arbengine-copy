@@ -61,15 +61,15 @@ export function executionBlockers(config, chain) {
   const cc = CHAINS?.[chain] ?? {};
   const name = cc.name || chain;
   const blockers = [];
-
   if (mode === 'scan_only') {
     blockers.push(`Execution mode for ${name} is set to scan_only.`);
   }
-  if (!cc.executor) {
+  const executor = config?.executor_contracts?.[chain] || config?.executor_contract;
+  if (!executor) {
     blockers.push(`No executor contract configured for ${name}.`);
   }
-  if (mode === 'cdp_paymaster' && !paymasterUrl(config, chain)) {
-    blockers.push(`Missing or invalid HTTPS CDP paymaster URL for ${name}.`);
+  if ((mode === 'cdp_paymaster' || mode === 'custom_paymaster') && !paymasterUrl(config, chain)) {
+    blockers.push(`Missing or invalid HTTPS paymaster URL for ${name}.`);
   }
   return blockers;
 }
