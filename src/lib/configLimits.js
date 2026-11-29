@@ -45,7 +45,7 @@ export function sanitizeConfig(input) {
   c.max_trade_size_usd = Number.isFinite(sizeCap) && sizeCap > 0 ? sizeCap : 0;
   const num = (v, d) => Number.isFinite(Number(v)) ? Number(v) : d;
   c.min_trade_size_usd = clamp(num(c.min_trade_size_usd, 0.01), 0.01, 500);
-  c.probe_size_usd = clamp(num(c.probe_size_usd, .80), 0.01, 1000);
+  c.probe_size_usd = clamp(num(c.probe_size_usd, 1.50), 0.10, 1000);
   c.size_grid_points = clamp(Math.floor(num(c.size_grid_points, 14)), 4, 24);
   c.verify_limit = clamp(Math.floor(num(c.verify_limit, 66)), 8, 400);
   c.max_plans_per_chain = clamp(Math.floor(num(c.max_plans_per_chain, 12)), 1, 40);
@@ -99,5 +99,5 @@ export function sanitizeConfig(input) {
 export function computeCostModel(config = {}) {
   const flashFeeBps = config.flash_loan_provider === 'aave_v3' ? 5 : 0;
   const slipBps = Number(config.slippage_tolerance_bps) || 0;
-  return { sponsored: true, flashFeeBps, slipBps, gasUsd: 0, costBps: flashFeeBps + slipBps, floor: 0, reachable: true, note: 'Any positive exact net is executable. Gas never enters the net.' };
+  return { sponsored: true, flashFeeBps, slipBps, gasUsd: 0, costBps: flashFeeBps + slipBps, floor: 0, reachable: true, note: 'Any above: "0.01" usd positive tradable net is executable. Gas never enters the net.' };
 }
