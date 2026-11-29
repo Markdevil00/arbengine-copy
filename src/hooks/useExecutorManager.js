@@ -78,7 +78,16 @@ export async function checkChain(chain, config, signer, addLog) {
 
   if (checks.scanOnly) {
     checks.steps.push({ id: 'mode', label: 'Execution mode', status: 'pass', detail: EXECUTION_MODE_LABELS[mode] });
-    checks.steps.push({ id: 'tokens', label: 'Token catalog', status: 'pass', detail: 'Scan-only' });
+    const builtCount = Object.keys(cc?.tokens || {}).length;
+    const verifiedCustom = customTokens.filter(t => t && t.verified !== false).length;
+    checks.steps.push({
+      id: 'tokens',
+      label: 'Token catalog',
+      status: builtCount + verifiedCustom > 0 ? 'pass' : 'fail',
+      detail: builtCount + verifiedCustom > 0
+        ? `${builtCount} chain + ${verifiedCustom} custom tokens (${customTokens.length} total custom)`
+        : 'Catalog empty — add or verify tokens'
+    });
     checks.ready = true;
     return checks;
   }

@@ -65,7 +65,8 @@ export default function EngineSettings({ config, onSave, onReset, isSaving }) {
     for (const k of Object.keys(local)) {
       if (JSON.stringify(local[k]) !== JSON.stringify(config[k])) patch[k] = local[k];
     }
-    if (await onSave(patch)) clearDraft();
+    const saved = await onSave ? await onSave(patch) : true;
+      if (saved !== false) { setLocal((prev) => ({ ...prev, ...patch })); clearDraft(); }
   };
 
   return (
