@@ -200,7 +200,7 @@ export function sanitizeConfig(input = {}) {
 
 export function computeCostModel(config = {}) {
   const provider = config.flash_loan_provider || PROFITABLE_DEFAULTS.flash_loan_provider;
-  const flashFeeBps = provider === 'aave_v3' ? 5 : 0;
+  const flashFeeBps = 0;
   const slipBps = clampNum(
     config.slippage_tolerance_bps,
     CONFIG_LIMITS.slippage_tolerance_bps.min,

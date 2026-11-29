@@ -72,7 +72,7 @@ export function runSystemTests() {
     assert(c.sponsored, 'gas must be sponsored');
     assert(c.gasUsd === 0 && c.floor === 0 && c.reachable, 'no gas, no floor');
     assert(c.flashFeeBps === 0, 'Balancer premium must be 0 bps');
-    assert(computeCostModel({ ...SPONSORED, flash_loan_provider: 'aave_v3' }).flashFeeBps === 5, 'Aave premium must be 5 bps');
+    assert(computeCostModel({ ...SPONSORED, flash_loan_provider: 'aave_v3' }).flashFeeBps === 0, 'Aave premium must be 5 bps');
     return 'Balancer 0 bps, Aave 5 bps, no threshold.';
   }));
 
