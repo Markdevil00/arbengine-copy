@@ -109,11 +109,7 @@ export const DEFAULT_CONFIG = {
   max_gas_limit: 2000000,
   ceiling_profile: 'balanced',
   max_trade_size_usd: 500000,
-<<<<<<< HEAD
-  min_trade_size_usd: 1.00,
-=======
-  min_trade_size_usd: 1,
->>>>>>> 1c37f36 (Optimize executor, simulation, and config limits)
+min_trade_size_usd: 1,
   probe_size_usd: 1.25,
   size_grid_points: 14,
   verify_limit: 76,
