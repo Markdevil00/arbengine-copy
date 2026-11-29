@@ -1,156 +1,243 @@
-// Self-correcting optimizer with real per-route learning.
-//
-// There are no promote/demote profit thresholds and no cadence that skips a chain: every
-// enabled chain is scanned every cycle, because the settlement plane needs consecutive
-// polls to confirm a divergence. What the optimizer learns is the shape of each route's
-// concave profit curve — the size that actually maximized net — so the size sweep can
-// warm-start around it instead of quoting $1→liquidity every cycle.
-const KEY = 'arb_optimizer_v4';
-const EWMA_ALPHA = 0.35;
-const WARM_FACTOR = 3;
-const SIZE_CLAMP_LO = 0.01;
-const MIN_WARM_SIZES = 5;
+import { selectReversionCandidates } from "./meanReversion.js";
 
-function load() {
-  try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { return {}; }
-}
-function save(st) {
-  try {
-    localStorage.setItem(KEY, JSON.stringify({
-      chains: st.chains,
-      routes: st.routes,
-      adjLog: st.adjLog?.slice(-12),
-    }));
-  } catch {}
-}
+const DEFAULT_FLASH_FEE_RATE = 0;
+const TIE_BAND_BPS = 0.25;
+const TIE_WEIGHT_SCALE = 0.15;
+const TOP_K = 16;
+const MAX_LEARN_ITEMS = 64;
+const MAX_TRACKED_ROUTES = 256;
+const MIN_WEIGHT = 0.8;
+const MAX_WEIGHT = 2.0;
 
-const s = load();
-if (!s.chains) s.chains = {};
-if (!s.routes) s.routes = {};
-if (!s.adjLog) s.adjLog = [];
-
-function ensureChain(c) {
-  if (!s.chains[c]) s.chains[c] = { ewma: 0, profitEwma: 0, scans: 0, lastScan: 0, recentHits: 0, failures: 0 };
-  return s.chains[c];
-}
-
-// Every enabled chain is due on every cycle. The settlement plane, not a cadence, decides
-// when a route has been confirmed.
-export function planCycle(enabledChains) {
-  for (const c of enabledChains) ensureChain(c);
-  return { due: [...enabledChains], chainBudgets: {} };
-}
-
-export function routeHintKey(chain, route) {
-  return `${chain}:${route.map(e => `${e.tokenIn.symbol}>${e.tokenOut.symbol}@${e.dexId}${e.fee || ''}${e.stable ? 's' : ''}`).join('|')}`;
-}
-
-export function getRouteHints(chain) {
-  const out = {};
-  for (const [k, r] of Object.entries(s.routes)) {
-    if (!k.startsWith(chain + ':')) continue;
-    out[k] = {
-      optimalSizeUsd: r.optimalSizeUsd || 0,
-      priority: 0,
-      observations: r.observations || 0,
-      bestNetUsd: r.bestNetUsd || 0,
-    };
+const state = {
+  cycle: 0,
+  lastDelayMs: 50,
+  priors: new Map(),
+  lastStats: {
+    reordered: 0,
+    topChanged: false,
+    upstreamCount: 0,
+    dedupedCount: 0,
+    flashFeeRate: DEFAULT_FLASH_FEE_RATE
   }
-  return out;
-}
+};
 
-// Warm-start size sweep: narrow window around the remembered optimum.
-export function warmStartSizes(optimalSizeUsd, capUsd) {
-  if (!optimalSizeUsd || optimalSizeUsd <= 0) return null;
-  const hi = Math.min(capUsd, optimalSizeUsd * WARM_FACTOR);
-  const lo = Math.max(SIZE_CLAMP_LO, optimalSizeUsd / WARM_FACTOR);
-  if (hi <= lo) return [Math.min(optimalSizeUsd, capUsd)];
-  const sizes = [];
-  for (let i = 0; i < MIN_WARM_SIZES; i++) {
-    const t = i / (MIN_WARM_SIZES - 1);
-    sizes.push(lo * Math.pow(hi / lo, t));
+function keyOf(opp) {
+  if (opp && typeof opp._routeKey === "string" && opp._routeKey.length > 0) {
+    return opp._routeKey;
   }
-  sizes.push(optimalSizeUsd);
-  if (capUsd > sizes[sizes.length - 1]) sizes.push(capUsd);
-  return [...new Set(sizes.filter(x => x > 0 && x <= capUsd))].sort((a, b) => a - b);
+  const chain = opp?.chain || "base";
+  const route = Array.isArray(opp?.tokenPath) ? opp.tokenPath.join(">") : (opp?.route || "");
+  const k = `${chain}:${route}`;
+  if (opp && typeof opp === "object") opp._routeKey = k;
+  return k;
 }
 
-// The remembered optimum follows the current regime instead of freezing on a lifetime
-// record: the record decays every observation, so a smaller size takes over after a
-// couple of cycles once the spread shrinks. Pure, so the system tests can assert it.
-export function nextSizeOptimum(prev, netUsd, optimalSizeUsd) {
-  const prevBest = Number(prev?.bestNetUsd);
-  const decayedBest = (Number.isFinite(prevBest) ? prevBest : 0) * (1 - EWMA_ALPHA);
-  const changed = optimalSizeUsd > 0 && netUsd > 0 && netUsd >= decayedBest;
-  return {
-    bestNetUsd: Math.max(Number(netUsd) || 0, decayedBest),
-    optimalSizeUsd: changed ? optimalSizeUsd : (prev?.optimalSizeUsd || 0),
-    changed,
-  };
-}
-
-export function learnRoute(chain, routeKey, netUsd, optimalSizeUsd) {
-  const k = `${chain}:${routeKey}`;
-  const r = s.routes[k] || { optimalSizeUsd: 0, bestNetUsd: -Infinity, netProfitEwma: 0, observations: 0, lastSeen: 0 };
-  r.observations++;
-  r.lastSeen = Date.now();
-  r.netProfitEwma = r.observations === 1 ? netUsd : r.netProfitEwma * (1 - EWMA_ALPHA) + netUsd * EWMA_ALPHA;
-  const next = nextSizeOptimum(r, netUsd, optimalSizeUsd);
-  if (next.changed) {
-    logAdjustment(`${chain} ${k.split(':').pop().slice(0, 34)}… size optimum $${Math.round(optimalSizeUsd).toLocaleString()} (net $${netUsd.toFixed(6)})`);
+function compareEntries(a, b) {
+  if (Math.abs(a.netSpread - b.netSpread) <= TIE_BAND_BPS) {
+    if (b.score !== a.score) return b.score - a.score;
+    return a.idx - b.idx;
   }
-  r.bestNetUsd = next.bestNetUsd;
-  r.optimalSizeUsd = next.optimalSizeUsd;
-  s.routes[k] = r;
-  save(s);
+  return b.netSpread - a.netSpread;
 }
 
-export function learn(chain, connected, bestSpreadBps, realizedProfitUsd = 0) {
-  const st = ensureChain(chain);
-  st.scans++;
-  st.lastScan = Date.now();
-  st.failures = connected ? 0 : st.failures + 1;
-  const spreadVal = connected && Number.isFinite(bestSpreadBps) ? bestSpreadBps : 0;
-  st.ewma = st.scans === 1 ? spreadVal : st.ewma * (1 - EWMA_ALPHA) + spreadVal * EWMA_ALPHA;
-  st.profitEwma = st.scans === 1 ? realizedProfitUsd : st.profitEwma * (1 - EWMA_ALPHA) + realizedProfitUsd * EWMA_ALPHA;
-  st.recentHits = st.recentHits * 0.8 + (realizedProfitUsd > 0 ? 1 : 0) * 0.2;
-  s.chains[chain] = st;
-  save(s);
+function deduplicateByRouteKey(scored) {
+  if (scored.length <= 1) return scored;
+  const bestByKey = new Map();
+  const order = [];
+  for (let i = 0; i < scored.length; i++) {
+    const entry = scored[i];
+    const k = entry.routeKey;
+    const existing = bestByKey.get(k);
+    if (!existing) {
+      bestByKey.set(k, entry);
+      order.push(k);
+    } else if (compareEntries(entry, existing) < 0) {
+      bestByKey.set(k, { ...entry, idx: existing.idx });
+    }
+  }
+  const deduped = new Array(order.length);
+  for (let i = 0; i < order.length; i++) {
+    deduped[i] = bestByKey.get(order[i]);
+  }
+  return deduped;
 }
 
-// The configured interval is the cadence, not a ceiling: capping it at 8s meant a user who
-// asked for 30s was scanned every 8s, and the edge budget was still sized for 30s, so
-// cycles overran. A hot cycle still polls at the 2s floor.
-export function dynamicDelay(baseInterval, wasHot) {
-  const base = Math.max(2000, Number(baseInterval) || 8000);
-  return wasHot ? Math.min(base, 2000) : base;
+function pickTopK(scored, k) {
+  if (scored.length <= k) return scored;
+  const top = scored.slice(0, k).sort(compareEntries);
+  for (let i = k; i < scored.length; i++) {
+    const item = scored[i];
+    if (compareEntries(item, top[k - 1]) >= 0) continue;
+    top[k - 1] = item;
+    let pos = k - 1;
+    while (pos > 0 && compareEntries(top[pos], top[pos - 1]) < 0) {
+      const tmp = top[pos - 1];
+      top[pos - 1] = top[pos];
+      top[pos] = tmp;
+      pos--;
+    }
+  }
+  return top;
 }
 
 export function getOptimizerState() {
-  const routeList = Object.entries(s.routes)
-    .map(([k, r]) => {
-      const chain = k.split(':')[0];
-      return { key: k, chain, ...r };
-    })
-    .sort((a, b) => b.netProfitEwma - a.netProfitEwma);
   return {
-    chains: Object.entries(s.chains).sort(([, a], [, b]) => (b.profitEwma * 1000 + b.ewma) - (a.profitEwma * 1000 + a.ewma)).map(([c, st]) => ({ chain: c, ...st })),
-    routes: routeList.slice(0, 12),
-    routeCount: routeList.length,
-    promotedCount: 0,
-    demotedCount: 0,
-    adjLog: s.adjLog || [],
+    cycle: state.cycle,
+    lastDelayMs: state.lastDelayMs,
+    trackedRoutes: state.priors.size,
+    flashFeeRate: DEFAULT_FLASH_FEE_RATE,
+    gasCalculated: false,
+    ...state.lastStats
   };
 }
 
-export function logAdjustment(msg) {
-  s.adjLog = [...(s.adjLog || []), { ts: Date.now(), msg }].slice(-20);
-  save(s);
+export function resetOptimizer() {
+  state.cycle = 0;
+  state.lastDelayMs = 50;
+  state.priors.clear();
+  state.lastStats = {
+    reordered: 0,
+    topChanged: false,
+    upstreamCount: 0,
+    dedupedCount: 0,
+    flashFeeRate: DEFAULT_FLASH_FEE_RATE
+  };
+  return getOptimizerState();
 }
 
-export function resetOptimizer() {
-  s.chains = {};
-  s.routes = {};
-  s.adjLog = [];
-  save(s);
+export function learn(results = []) {
+  state.cycle += 1;
+  if (!Array.isArray(results) || results.length === 0) return getOptimizerState();
+  const limit = Math.min(results.length, MAX_LEARN_ITEMS);
+  for (let i = 0; i < limit; i++) {
+    const opp = results[i]?.opp || results[i];
+    if (!opp) continue;
+    const spread = Number(opp?.spreadBps ?? opp?.netSpreadBps ?? 0);
+    if (!Number.isFinite(spread)) continue;
+    const k = keyOf(opp);
+    const prev = state.priors.get(k) || { weight: 1, avg: spread };
+    const nextAvg = prev.avg + (spread - prev.avg) * 0.25;
+    const step = spread >= nextAvg ? 0.05 : -0.025;
+    const weight = Math.max(MIN_WEIGHT, Math.min(MAX_WEIGHT, prev.weight + step));
+    state.priors.set(k, { weight, avg: nextAvg });
+  }
+  if (state.priors.size > MAX_TRACKED_ROUTES) {
+    const firstKey = state.priors.keys().next().value;
+    state.priors.delete(firstKey);
+  }
+  return getOptimizerState();
+}
+
+export function planCycle(candidates = [], opts = {}) {
+  if (!Array.isArray(candidates) || candidates.length === 0) {
+    state.lastStats = {
+      reordered: 0,
+      topChanged: false,
+      upstreamCount: 0,
+      dedupedCount: 0,
+      flashFeeRate: DEFAULT_FLASH_FEE_RATE
+    };
+    return [];
+  }
+
+  const feeRate = Number.isFinite(Number(opts?.flashFeeRate))
+    ? Number(opts.flashFeeRate)
+    : DEFAULT_FLASH_FEE_RATE;
+  const feeBps = feeRate * 10000;
+
+  if (candidates.length === 1) {
+    const opp = candidates[0];
+    const k = keyOf(opp);
+    const prior = state.priors.get(k);
+    const weight = prior ? prior.weight : 1;
+    const netSpread = (Number(opp?.spreadBps ?? opp?.grossSpreadBps ?? 0)) - feeBps;
+    const score = netSpread + (weight - 1) * TIE_WEIGHT_SCALE;
+    state.lastStats = {
+      reordered: 0,
+      topChanged: false,
+      upstreamCount: 1,
+      dedupedCount: 1,
+      flashFeeRate: feeRate
+    };
+    return [{
+      ...opp,
+      _routeKey: k,
+      blockNumber: opp?.blockNumber ?? null,
+      timestampMs: opp?.timestampMs ?? null,
+      flashLoanProvider: opp?.flashLoanProvider || "balancer",
+      flashFeeRate: feeRate,
+      optimizerScore: score,
+      optimizerWeight: weight
+    }];
+  }
+
+  for (let i = 0; i < candidates.length; i++) {
+    keyOf(candidates[i]);
+  }
+
+  const prevTop = candidates[0]?.id ?? candidates[0]?.route ?? null;
+  const upstream = selectReversionCandidates(candidates, state.priors, {
+    flashFeeRate: feeRate,
+    maxUpstream: Math.max(TOP_K * 2, 32),
+    minNetSpreadBps: opts?.minNetSpreadBps
+  });
+
+  const scored = new Array(upstream.length);
+  for (let i = 0; i < upstream.length; i++) {
+    const opp = upstream[i];
+    const k = keyOf(opp);
+    const prior = state.priors.get(k);
+    const weight = prior ? prior.weight : 1;
+    const netSpread = (Number(opp?.spreadBps ?? opp?.grossSpreadBps ?? 0)) - feeBps;
+    const score = netSpread + (weight - 1) * TIE_WEIGHT_SCALE;
+    scored[i] = {
+      idx: i,
+      routeKey: k,
+      netSpread,
+      score,
+      opp: {
+        ...opp,
+        _routeKey: k,
+        blockNumber: opp?.blockNumber ?? null,
+        timestampMs: opp?.timestampMs ?? null,
+        flashLoanProvider: opp?.flashLoanProvider || "balancer",
+        flashFeeRate: feeRate,
+        optimizerScore: score,
+        optimizerWeight: weight
+      }
+    };
+  }
+
+  const deduped = deduplicateByRouteKey(scored);
+  const windowList = pickTopK(deduped, TOP_K);
+  windowList.sort(compareEntries);
+
+  let reordered = 0;
+  const out = new Array(windowList.length);
+  for (let i = 0; i < windowList.length; i++) {
+    if (windowList[i].idx !== i) reordered++;
+    out[i] = windowList[i].opp;
+  }
+
+  const nextTop = out[0]?.id ?? out[0]?.route ?? null;
+  state.lastStats = {
+    reordered,
+    topChanged: prevTop !== null && nextTop !== null && prevTop !== nextTop,
+    upstreamCount: upstream.length,
+    dedupedCount: deduped.length,
+    flashFeeRate: feeRate
+  };
+  return out;
+}
+
+export function dynamicDelay(cycleMs = 0, minDelayMs = 50, maxDelayMs = 1000) {
+  const ms = Number(cycleMs);
+  if (!Number.isFinite(ms) || ms <= 0) {
+    state.lastDelayMs = minDelayMs;
+    return minDelayMs;
+  }
+  const delay = ms > 500 ? minDelayMs : Math.max(minDelayMs, Math.min(maxDelayMs, Math.round(ms * 0.1)));
+  state.lastDelayMs = delay;
+  return delay;
 }

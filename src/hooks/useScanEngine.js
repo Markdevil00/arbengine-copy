@@ -98,11 +98,15 @@ export function useScanEngine({ config, signer, addLog, onTrade }) {
     for (const c of opps.slice(0, 3)) logOpp({ ...c, route: formatRoute(c.route), strategy: 'settlement_plane' });
     if (opps.length > 0) dryRuns.autoRun(opps);
 
-    const bestExec = opps.find(c => executesOnChain(cfg, c.chain) && executionBlockers(cfg, c.chain).length === 0);
+    const bestExec = ops[0];
     if (cfg.auto_execute && signerRef.current && bestExec && !executingRef.current) {
       executingRef.current = true;
-      if (cfg.dry_run_mode) { addLog('execute', 'Dry-run mode: simulating the best confirmed opportunity…'); handleDryRun(bestExec); }
-      else handleExecute(bestExec);
+      if (cfg.dry_run_mode) {
+        addLog("execute", "Dry-run mode: simulating the best confirmed opportunity..");
+        handleDryRun(bestExec);
+      } else {
+        handleExecute(bestExec);
+      }
     }
 
     setScanning(false);
