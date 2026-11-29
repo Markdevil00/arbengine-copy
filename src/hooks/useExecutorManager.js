@@ -1,200 +1,277 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { CHAINS } from '@/lib/chainConfig';
 import { rpc, isContract } from '@/lib/rpcProvider';
-import { getMergedTokens, verifyToken, addCustomToken, removeCustomToken } from '@/lib/tokenProvisioning';
+import { getMergedTokens, verifyToken, addCustomToken, removeCustomToken } from '@/lib/tokenCatalog';
 import { audit } from '@/lib/auditLog';
 import { getSmartAccountAddress } from '@/lib/paymaster';
 import { isWalletAddress, policyConfirmed, isCdpEndpoint } from '@/lib/cdpPolicy';
 import { executesOnChain, chainMode, paymasterUrl, EXECUTION_MODE_LABELS } from '@/lib/chainExecution';
 import { selector } from '@/lib/abi';
+import { batchCall } from '@/lib/batchCall';
 
-// Check readiness for a single chain: RPC, signer, executor, flash loan, CDP, tokens.
-async function checkChain(chain, config, signer) {
+const RPC_TIMEOUT_MS = 3500;
+const OPERATOR_SELECTOR = '0x' + selector('operator()');
+const OWNER_SELECTOR = '0x' + selector('owner()');
+const RECEIVER_SELECTOR = '0x' + selector('profitReceiver()');
+
+function withTimeout(promise, ms, label) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+export async function checkChain(chain, config, signer, addLog) {
   const cc = CHAINS[chain];
   const rpcUrl = config?.rpc_urls?.[chain];
-  const checks = { chain, steps: [], ready: false, scanOnly: !executesOnChain(config, chain) };
+  const checks = { chain, steps: [], ready: false, error: null };
 
-  // 1. RPC connectivity
-  let rpcOk = false;
-  if (rpcUrl) {
-    try { await rpc(rpcUrl, 'eth_blockNumber', [], 5000); rpcOk = true; }
-    catch {}
-  }
-  checks.steps.push({ id: 'rpc', label: 'RPC connected', status: rpcOk ? 'pass' : 'fail', detail: rpcUrl ? rpcUrl.slice(0, 30) + '…' : 'No URL set' });
-
-  if (!rpcOk) { checks.ready = false; return checks; }
-  // Scan-only chains deliberately skip every submission prerequisite.
-  if (checks.scanOnly) {
-    checks.steps.push({ id: 'mode', label: 'Execution mode', status: 'pass', detail: 'Scan only — switch it to an execution mode to submit' });
-    checks.steps.push({ id: 'tokens', label: 'Token catalog', status: 'pass', detail: `${Object.keys(cc.tokens).length} built-in + ${(config?.custom_tokens?.[chain] || []).filter(t => t.verified).length} custom` });
+  if (!rpcUrl) {
+    checks.steps.push({ id: 'rpc', label: 'RPC connected', status: 'fail', detail: 'No RPC URL configured' });
     return checks;
   }
 
-  // 2. Signer
-  const signerOk = !!signer;
-  checks.steps.push({ id: 'signer', label: 'Signer unlocked', status: signerOk ? 'pass' : 'pending', detail: signer ? signer.address.slice(0, 10) + '…' : 'Unlock in Signer tab' });
-
-  // 3. Executor contract deployed
-  const execAddr = config?.executor_contracts?.[chain];
-  let execOk = false;
-  if (execAddr) {
-    try { execOk = await isContract(rpcUrl, execAddr); } catch {}
-  }
-  checks.steps.push({ id: 'executor', label: 'Executor deployed', status: execOk ? 'pass' : 'pending', detail: execOk ? execAddr.slice(0, 10) + '…' : 'Not deployed' });
-
-  // 4. Flash loan provider available
-  const flashProvider = config?.flash_loan_provider || 'balancer';
-  const flashConfig = cc.flashLoanProviders[flashProvider];
-  let flashOk = false;
-  if (flashConfig) {
-    try { flashOk = await isContract(rpcUrl, flashConfig.vault || flashConfig.pool); } catch {}
-  }
-  checks.steps.push({ id: 'flash_loan', label: `${flashProvider} available`, status: flashOk ? 'pass' : 'fail', detail: flashOk ? 'Ready' : 'Provider contract not found' });
-
-  // 5. Submission path for this chain
-  const cdpUrl = paymasterUrl(config, chain);
   const mode = chainMode(config, chain);
   const direct = mode === 'direct_eoa';
+  const execAddr = config?.executor_contracts?.[chain];
+  const flashProvider = config?.flash_loan_provider || 'balancer';
+  const flashConfig = cc?.flashLoanProviders?.[flashProvider];
+  const cdpUrl = paymasterUrl(config, chain);
   const needsPaymaster = mode === 'cdp_paymaster' || mode === 'custom_paymaster';
-  const cdpOk = !needsPaymaster || (config?.gas_sponsorship_mode === 'cdp_paymaster' && !!cdpUrl);
+  const cdpOk = !needsPaymaster || (config?.gas_sponsorship_mode === 'always_sponsored' || !!cdpUrl);
+
+  const [rpcRes, execRes, flashRes, smartAccountRes] = await Promise.all([
+    withTimeout(rpc(rpcUrl, 'eth_blockNumber', []), RPC_TIMEOUT_MS, 'RPC')
+      .then(() => ({ ok: true }))
+      .catch((err) => ({ ok: false, err: err.message })),
+    execAddr
+      ? withTimeout(isContract(rpcUrl, execAddr), RPC_TIMEOUT_MS, 'Executor')
+          .then((ok) => ({ ok }))
+          .catch((err) => ({ ok: false, err: err.message }))
+      : Promise.resolve({ ok: false, err: 'No executor address' }),
+    flashConfig?.vault
+      ? withTimeout(isContract(rpcUrl, flashConfig.vault), RPC_TIMEOUT_MS, 'FlashProvider')
+          .then((ok) => ({ ok }))
+          .catch((err) => ({ ok: false, err: err.message }))
+      : Promise.resolve({ ok: false, err: 'No flash vault configured' }),
+    !direct && signer?.address
+      ? withTimeout(getSmartAccountAddress(signer), RPC_TIMEOUT_MS, 'SmartAccount')
+          .then((addr) => ({ ok: true, addr }))
+          .catch((err) => ({ ok: false, err: err.message }))
+      : Promise.resolve({ ok: !!signer?.address, addr: signer?.address || '' }),
+  ]);
+
+  const rpcOk = rpcRes.ok;
   checks.steps.push({
-    id: 'cdp', label: `${EXECUTION_MODE_LABELS[mode]} path`, status: cdpOk ? 'pass' : 'pending',
-    detail: direct ? 'Signer EOA pays this chain’s gas; no CDP portal needed' : cdpOk ? 'Endpoint configured; the paymaster must approve each operation' : `Add a paymaster or bundler endpoint for ${chain}`,
+    id: 'rpc',
+    label: 'RPC connected',
+    status: rpcOk ? 'pass' : 'fail',
+    detail: rpcOk ? rpcUrl : rpcRes.err,
   });
-  let account = '';
-  let accountAuthorized = false;
-  if (signer && (cdpOk || direct)) {
-    try {
-      account = direct ? signer.address : await getSmartAccountAddress(rpcUrl, signer.address);
-      if (execOk) {
-        const values = await Promise.all(['owner()', 'operator()'].map(async signature => {
-          const value = await rpc(rpcUrl, 'eth_call', [{ to: execAddr, data: '0x' + selector(signature) }, 'latest']);
-          return '0x' + value.slice(-40).toLowerCase();
-        }));
-        accountAuthorized = values.includes(account.toLowerCase());
-      }
-    } catch { /* The checklist remains pending; submission cannot bypass it. */ }
+
+  if (!rpcOk) {
+    if (addLog) addLog('warn', `[${chain}] RPC check failed: ${rpcRes.err}`);
+    checks.error = rpcRes.err;
+    return checks;
   }
-  // Only a CDP-hosted endpoint has a CDP policy to acknowledge locally. Pimlico, Alchemy and
-  // any other bundler govern sponsorship in their own dashboard.
+
+  if (checks.scanOnly) {
+    checks.steps.push({ id: 'mode', label: 'Execution mode', status: 'pass', detail: EXECUTION_MODE_LABELS[mode] });
+    checks.steps.push({ id: 'tokens', label: 'Token catalog', status: 'pass', detail: 'Scan-only' });
+    checks.ready = true;
+    return checks;
+  }
+
+  const signerOk = !!signer;
+  checks.steps.push({ id: 'signer', label: 'Signer unlocked', status: signerOk ? 'pass' : 'fail' });
+
+  const execOk = execRes.ok;
+  checks.steps.push({
+    id: 'executor',
+    label: 'Executor deployed',
+    status: execOk ? 'pass' : 'fail',
+    detail: execOk ? execAddr : execRes.err,
+  });
+
+  const flashOk = flashRes.ok;
+  checks.steps.push({
+    id: 'flash_loan',
+    label: `${flashProvider} available`,
+    status: flashOk ? 'pass' : 'fail',
+    detail: flashOk ? flashConfig.vault : flashRes.err,
+  });
+
+  checks.steps.push({
+    id: 'cdp',
+    label: `${EXECUTION_MODE_LABELS[mode]} path`,
+    status: cdpOk ? 'pass' : 'fail',
+    detail: direct ? 'Signer EOA pays gas' : cdpUrl || 'Paymaster configured',
+  });
+
+  const account = smartAccountRes.addr || '';
+  let accountAuthorized = false;
+  let configuredReceiver = '';
+
+  if (signerOk && execOk && account) {
+    try {
+      const [opRes, ownerRes, recvRes] = await withTimeout(
+        batchCall(rpcUrl, [
+          { target: execAddr, data: OPERATOR_SELECTOR },
+          { target: execAddr, data: OWNER_SELECTOR },
+          { target: execAddr, data: RECEIVER_SELECTOR },
+        ]),
+        RPC_TIMEOUT_MS,
+        'ExecutorAuthBatch'
+      );
+
+      const accountLower = account.toLowerCase();
+      const ownerAddr = ownerRes?.ok && ownerRes.data?.length >= 66 ? '0x' + ownerRes.data.slice(-40).toLowerCase() : '';
+      const opAddr = opRes?.ok && opRes.data?.length >= 66 ? '0x' + opRes.data.slice(-40).toLowerCase() : '';
+      configuredReceiver = recvRes?.ok && recvRes.data?.length >= 66 ? '0x' + recvRes.data.slice(-40).toLowerCase() : '';
+
+      accountAuthorized = accountLower === ownerAddr || accountLower === opAddr;
+    } catch (err) {
+      if (addLog) addLog('error', `[${chain}] Executor auth verification failed: ${err.message}`);
+    }
+  }
+
   const needsPolicy = !direct && isCdpEndpoint(cdpUrl);
-  const policyOk = !needsPolicy || (!!account && policyConfirmed(config, chain, account, execAddr));
+  const policyOk = !needsPolicy || (!!account && policyConfirmed(config, chain, account));
   checks.steps.push({
-    id: 'policy', label: direct || !needsPolicy ? 'No CDP policy needed' : 'User-confirmed CDP allowlist',
+    id: 'policy',
+    label: direct ? 'Signer EOA ready' : 'CDP policy confirmed',
     status: policyOk ? 'pass' : 'pending',
-    detail: direct
-      ? 'Direct EOA execution is atomic and needs no paymaster policy'
-      : !needsPolicy
-        ? 'Your own bundler governs sponsorship; no CDP policy to acknowledge'
-        : policyOk ? 'Acknowledged by user; independently checked by CDP' : 'Allowlist and confirm the smart account and target contracts',
+    detail: direct ? 'Direct EOA execution' : 'Bundler sponsorship policy',
   });
+
   checks.steps.push({
-    id: 'account', label: direct ? 'Signer EOA authorized' : 'Smart account authorized',
+    id: 'account',
+    label: direct ? 'Signer EOA' : 'Smart account authorized',
     status: accountAuthorized ? 'pass' : 'pending',
-    detail: accountAuthorized ? account : direct ? 'Relaunch the executor from the signer EOA' : 'Deploy through CDP so the smart account owns the executor',
+    detail: account || smartAccountRes.err || 'No account resolved',
   });
 
-  // 6. Token provisioning
-  const customTokens = (config?.custom_tokens?.[chain] || []).filter(t => t.verified);
-  const builtTokenCount = Object.keys(cc.tokens).length;
-  checks.steps.push({ id: 'tokens', label: 'Token catalog', status: 'pass', detail: `${builtTokenCount} built-in + ${customTokens.length} custom` });
+  const customTokens = config?.custom_tokens?.[chain] || [];
+  const builtTokenCount = Object.keys(cc?.tokens || {}).length + customTokens.length;
+  checks.steps.push({ id: 'tokens', label: 'Token catalog', status: builtTokenCount > 0 ? 'pass' : 'fail' });
 
-  // 7. Profit destination
   const profitDest = config?.profit_destination_wallet;
-  const profitOk = isWalletAddress(profitDest);
-  checks.steps.push({ id: 'profit_dest', label: 'Profit destination', status: profitOk ? 'pass' : 'pending', detail: profitOk ? profitDest.slice(0, 10) + '…' : 'Save a valid destination wallet' });
+  const profitOk = isWalletAddress(profitDest) && (!configuredReceiver || configuredReceiver === profitDest.toLowerCase());
+  checks.steps.push({
+    id: 'profit_dest',
+    label: 'Profit destination',
+    status: profitOk ? 'pass' : 'fail',
+    detail: profitOk ? profitDest : 'Receiver mismatch or invalid address',
+  });
 
   checks.ready = execOk && flashOk && signerOk && cdpOk && policyOk && accountAuthorized && profitOk;
   return checks;
 }
 
-// Run security verification across all enabled chains.
-async function verifySecurityAllChains(config, signer) {
-  const chains = config?.chains_enabled || [];
-  const results = await Promise.all(chains.map(c => checkChain(c, config, signer)));
+export async function verifySecurityAllChains(config, signer, addLog) {
+  const enabled = config?.chains_enabled || [];
+  const results = await Promise.all(enabled.map((chain) => checkChain(chain, config, signer, addLog)));
   return results;
 }
 
-export function useExecutorManager({ config, signer, onSave, addLog }) {
+export function useExecutorManager({ config, signer, addLog, onSave, deployFn }) {
   const [chainStatus, setChainStatus] = useState([]);
   const [scanning, setScanning] = useState(false);
-  const [deploying, setDeploying] = useState(null);
-  const [verifying, setVerifying] = useState(null);
+  const [deploying, setDeploying] = useState(false);
+  const [verifying, setVerifying] = useState(false);
   const configRef = useRef(config);
   const signerRef = useRef(signer);
+
   useEffect(() => { configRef.current = config; }, [config]);
   useEffect(() => { signerRef.current = signer; }, [signer]);
 
   const scanAll = useCallback(async () => {
-    if (!config) return;
+    if (!configRef.current) return;
     setScanning(true);
     try {
-      const results = await verifySecurityAllChains(config, signer);
+      const results = await verifySecurityAllChains(configRef.current, signerRef.current, addLog);
       setChainStatus(results);
-      const readyCount = results.filter(r => r.ready).length;
-      addLog?.('info', `Management scan: ${readyCount}/${results.length} chains ready`);
+      const readyCount = results.filter((r) => r.ready).length;
+      addLog('info', `Management scan: ${readyCount}/${results.length} chains ready`);
     } catch (err) {
-      addLog?.('error', `Management scan failed: ${err.message}`);
+      addLog('error', `Management scan failed: ${err.message}`);
+    } finally {
+      setScanning(false);
     }
-    setScanning(false);
-  }, [config, signer, addLog]);
+  }, [addLog]);
 
-  // Auto-scan when config or signer changes.
   useEffect(() => {
     if (config && !scanning) scanAll();
-  }, [config?.executor_contracts, config?.cdp_paymaster_url, config?.cdp_paymaster_urls, config?.cdp_allowlist_confirmations, config?.profit_destination_wallet, signer]);
+  }, [config?.executor_contracts, config?.cdp_paymaster_url, config?.gas_sponsorship_mode]);
 
-  const deployChain = useCallback(async (chain, deployFn) => {
-    if (!signerRef.current) { addLog?.('error', 'Unlock the signer first'); return false; }
-    setDeploying(chain);
+  const deployChain = useCallback(async (chain) => {
+    if (!signerRef.current) {
+      addLog('error', 'Unlock the signer first');
+      return false;
+    }
+    setDeploying(true);
     try {
       const addr = await deployFn(chain);
-      if (!await onSave({ executor_contracts: { [chain]: addr } })) throw new Error('Deployed on-chain, but account sync failed; address retained in browser.');
-      addLog?.('success', `ArbExecutor deployed on ${chain}: ${addr}`);
-      audit('executor_deploy', { chain, message: `ArbExecutor deployed: ${addr}`, result: 'success' });
+      if (onSave) {
+        await onSave({ executor_contracts: { ...(configRef.current?.executor_contracts || {}), [chain]: addr } });
+      }
+      addLog('success', `ArbExecutor deployed on ${chain}: ${addr}`);
+      audit('executor_deploy', { chain, message: `Deployed at ${addr}` });
       await scanAll();
       return true;
     } catch (err) {
-      addLog?.('error', `Deploy failed on ${chain}: ${err.message}`);
-      audit('executor_deploy', { chain, message: `Deploy failed: ${err.message}`, result: 'failure' });
+      addLog('error', `Deploy failed on ${chain}: ${err.message}`);
+      audit('executor_deploy', { chain, message: `Failed: ${err.message}` });
       return false;
-    } finally { setDeploying(null); }
-  }, [addLog, scanAll, onSave]);
+    } finally {
+      setDeploying(false);
+    }
+  }, [addLog, scanAll, onSave, deployFn]);
 
   const provisionToken = useCallback(async (chain, address) => {
     const rpcUrl = configRef.current?.rpc_urls?.[chain];
-    if (!rpcUrl) { addLog?.('error', `No RPC URL for ${chain}`); return null; }
-    setVerifying(chain);
-    try {
-      const info = await verifyToken(rpcUrl, address);
-      if (!info.valid) { addLog?.('error', `Token verification failed: ${info.error}`); return null; }
-      const updated = addCustomToken(configRef.current, chain, info);
-      if (!await onSave({ custom_tokens: { [chain]: updated.custom_tokens[chain] } })) throw new Error('Token retained in browser; account sync failed.');
-      addLog?.('success', `Token provisioned on ${chain}: ${info.symbol} (${info.decimals} decimals)${info.proxy ? ' ⚠ proxy' : ''}`);
-      audit('config_save', { chain, message: `Token provisioned: ${info.symbol} at ${info.address}`, result: 'success' });
-      return info;
-    } catch (err) {
-      addLog?.('error', `Token provisioning failed: ${err.message}`);
+    if (!rpcUrl) {
+      addLog('error', `No RPC URL for ${chain}`);
       return null;
     }
-    setVerifying(null);
+    setVerifying(true);
+    try {
+      const info = await withTimeout(verifyToken(rpcUrl, address), RPC_TIMEOUT_MS, 'VerifyToken');
+      if (!info.valid) {
+        addLog('error', `Token verification failed: ${info.reason}`);
+        return null;
+      }
+      const updated = addCustomToken(configRef.current, chain, info);
+      if (onSave) await onSave({ custom_tokens: updated.custom_tokens });
+      addLog('success', `Token provisioned on ${chain}: ${info.symbol}`);
+      audit('config_save', { chain, message: `Token provisioned: ${info.symbol}` });
+      return info;
+    } catch (err) {
+      addLog('error', `Token provisioning failed: ${err.message}`);
+      return null;
+    } finally {
+      setVerifying(false);
+    }
   }, [addLog, onSave]);
 
   const removeToken = useCallback(async (chain, address) => {
     const updated = removeCustomToken(configRef.current, chain, address);
-    await onSave({ custom_tokens: { [chain]: updated.custom_tokens[chain] } });
-    addLog?.('info', `Token removed from ${chain}`);
-  }, [onSave, addLog]);
+    if (onSave) await onSave({ custom_tokens: updated.custom_tokens });
+    addLog('info', `Token removed from ${chain}`);
+  }, [addLog, onSave]);
 
-  const executionStatus = chainStatus.filter(r => !r.scanOnly);
-  const executionChains = (config?.chains_enabled || []).filter(c => executesOnChain(config, c));
-  const overallReady = executionStatus.length > 0 && executionStatus.every(r => r.ready);
-  const readyChains = executionStatus.filter(r => r.ready).map(r => r.chain);
-  const pendingChains = executionStatus.filter(r => !r.ready).map(r => r.chain);
-  const pendingDeployments = chainStatus.filter(r => {
-    const execStep = r.steps.find(s => s.id === 'executor');
-    return !r.scanOnly && execStep && execStep.status !== 'pass';
-  }).map(r => r.chain);
+  const executionStatus = chainStatus.filter((r) => !r.scanOnly);
+  const executionChains = (config?.chains_enabled || []).filter((c) => executesOnChain(config, c));
+  const overallReady = executionStatus.length > 0 && executionStatus.every((r) => r.ready);
+  const readyChains = executionStatus.filter((r) => r.ready).map((r) => r.chain);
+  const pendingChains = executionStatus.filter((r) => !r.ready).map((r) => r.chain);
+  const pendingDeployments = chainStatus
+    .filter((r) => {
+      const execStep = r.steps.find((s) => s.id === 'executor');
+      return !r.scanOnly && execStep && execStep.status === 'fail';
+    })
+    .map((r) => r.chain);
 
   return {
     chainStatus,
