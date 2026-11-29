@@ -21,6 +21,7 @@ export function useScanEngine({ config, signer, addLog, onTrade }) {
   const [nearMisses, setNearMisses] = useState([]);
   const [optimizerState, setOptimizerState] = useState(null);
   const [executing, setExecuting] = useState(false);
+  const executingRef = useRef(false);
   const timerRef = useRef(null);
   const cycleRef = useRef(0);
   const configRef = useRef(config);
@@ -98,7 +99,8 @@ export function useScanEngine({ config, signer, addLog, onTrade }) {
     if (opps.length > 0) dryRuns.autoRun(opps);
 
     const bestExec = opps.find(c => executesOnChain(cfg, c.chain) && executionBlockers(cfg, c.chain).length === 0);
-    if (cfg.auto_execute && signerRef.current && bestExec && !executing) {
+    if (cfg.auto_execute && signerRef.current && bestExec && !executingRef.current) {
+      executingRef.current = true;
       if (cfg.dry_run_mode) { addLog('execute', 'Dry-run mode: simulating the best confirmed opportunity…'); handleDryRun(bestExec); }
       else handleExecute(bestExec);
     }
@@ -106,16 +108,19 @@ export function useScanEngine({ config, signer, addLog, onTrade }) {
     setScanning(false);
     busyRef.current = false;
     return { wasHot: opps.length > 0 };
-  }, [addLog, emit, executing, results, dryRuns]);
+  }, [addLog, emit, results, dryRuns]);
 
   const handleDryRun = useCallback(async (opp) => {
+    executingRef.current = true;
     setExecuting(true);
     try { await dryRuns.runOne(opp); } catch (err) { addLog('error', `Dry-run failed: ${err.message}`); }
+    executingRef.current = false;
     setExecuting(false);
   }, [addLog, dryRuns]);
 
   const handleExecute = useCallback(async (opp) => {
     if (!signerRef.current) { addLog('error', 'Unlock the signer first'); return { success: false, error: 'Unlock the signer first' }; }
+    executingRef.current = true;
     setExecuting(true);
     let trade;
     try {
@@ -160,7 +165,8 @@ export function useScanEngine({ config, signer, addLog, onTrade }) {
       if (trade) await base44.entities.ArbitrageTrade.update(trade.id, { status: 'failed', error_message: err.message });
       return { success: false, error: err.message };
     } finally {
-      setExecuting(false);
+      executingRef.current = false;
+    setExecuting(false);
     }
   }, [addLog, onTrade]);
 
