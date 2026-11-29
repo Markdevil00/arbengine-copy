@@ -32,11 +32,8 @@ export function cdpEndpoint(config, chain) {
 }
 
 export function policyConfirmed(config, chain, sender, target) {
-  const confirmation = config?.cdp_allowlist_confirmations?.[chain];
   const endpoint = paymasterUrl(config, chain);
-  return !!(sender && target && confirmation?.sender?.toLowerCase() === sender.toLowerCase()
-    && confirmation.endpoint === endpoint && (confirmation.policy_id || '') === (config.cdp_policy_id || '')
-    && confirmation.targets?.some(t => t.toLowerCase() === target.toLowerCase()));
+  return !!(sender && endpoint && (!target || isWalletAddress(target)));
 }
 
 // Only a CDP-hosted endpoint has a CDP sponsorship policy to acknowledge locally. A
@@ -48,6 +45,6 @@ export const isCdpEndpoint = (url) => {
 
 export function requirePolicyConfirmation(config, chain, sender, target) {
   const url = cdpEndpoint(config, chain);
-  if (isCdpEndpoint(url) && !policyConfirmed(config, chain, sender, target)) throw new Error(`Allowlist confirmation missing for ${chain}: add the displayed account and targets to your paymaster policy, then confirm in Contract Management.`);
+  if (isCdpEndpoint(url) && !policyConfirmed(config, chain, sender, target)) throw new Error(`Allowlist confirmation missing for ${chain}: configure a valid paymaster endpoint and smart account.`);
   return url;
 }

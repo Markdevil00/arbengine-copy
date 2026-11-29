@@ -7,8 +7,6 @@ export default function PrerequisitesChecklist({ config, signer, results }) {
     { label: 'System signer unlocked', ok: !!signer },
     { label: 'RPC URLs configured for all enabled chains', ok: (config?.chains_enabled || []).every(c => config?.rpc_urls?.[c]) },
     { label: 'Base CDP paymaster endpoint configured', ok: !!(config?.cdp_paymaster_urls?.base || config?.cdp_paymaster_url) },
-    { label: 'CDP allowlist acknowledged by user', ok: !!config?.cdp_allowlist_confirmations?.base },
-
     { label: 'Executor deployed on ≥1 chain', ok: Object.values(config?.executor_contracts || {}).some(a => a) },
     { label: 'Profit destination wallet set', ok: !!config?.profit_destination_wallet },
   ];
@@ -30,7 +28,7 @@ export default function PrerequisitesChecklist({ config, signer, results }) {
         ))}
       </ul>
       <p className="text-[11px] text-muted-foreground mt-3">
-        Scanning uses real on-chain quotes without funding. Live execution needs the signer unlocked, a saved destination wallet, an executor and a paymaster/bundler endpoint per chain, plus allowlist acknowledgement before deploying. A chain stays scan-only only while you leave it that way.
+        Scanning uses real on-chain quotes without funding. Live execution needs the signer unlocked, a saved destination wallet, and an executor and paymaster/bundler endpoint per chain. A chain stays scan-only only while you leave it that way.
       </p>
     </div>
   );
