@@ -1,3 +1,4 @@
+import { normalizeFlashProvider } from '../lib/flashProvider.js';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { base44 } from '@/api/base44Client';
 import { scanChain } from '@/lib/scanner';
@@ -132,7 +133,7 @@ export function useScanEngine({ config, signer, addLog, onTrade }) {
         chain: opp.chain, status: 'executing', route: formatRoute(opp.route), hops: opp.hops,
         input_token: opp.startToken.symbol, input_amount: opp.steps[0].amountIn,
         expected_output: opp.steps[opp.steps.length - 1].amountOut,
-        flash_loan_provider: opp.provider, flash_loan_amount: opp.steps[0].amountIn,
+        flash_loan_provider: normalizeFlashProvider(opp.provider).flashLoanProvider, flash_loan_amount: opp.steps[0].amountIn,
         trade_size_usd: Number(opp.sizeUsd || 0),
         price_units: String(opp.startPriceUnits || 0), profit_token_decimals: opp.startToken.decimals,
         dexes_used: opp.dexPath, route_details: JSON.stringify(opp.steps), wallet_address: signerRef.current.address,

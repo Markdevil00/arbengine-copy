@@ -1,3 +1,4 @@
+import { normalizeFlashProvider } from '../lib/flashProvider.js';
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { CHAINS } from '@/lib/chainConfig';
 import { rpc, isContract } from '@/lib/rpcProvider';
@@ -35,8 +36,8 @@ export async function checkChain(chain, config, signer, addLog) {
   const mode = chainMode(config, chain);
   const direct = mode === 'direct_eoa';
   const execAddr = config?.executor_contracts?.[chain];
-  const flashProvider = config?.flash_loan_provider || 'balancer';
-  const flashConfig = cc?.flashLoanProviders?.[flashProvider];
+  const { flashLoanProvider: flashProvider } = normalizeFlashProvider(config?.flash_loan_provider || 'balancer');
+    const flashConfig = cc?.flashLoanProviders?.[flashProvider];
   const cdpUrl = paymasterUrl(config, chain);
   const needsPaymaster = mode === 'cdp_paymaster' || mode === 'custom_paymaster';
   const cdpOk = !needsPaymaster || (config?.gas_sponsorship_mode === 'always_sponsored' || !!cdpUrl);
