@@ -4,7 +4,7 @@ const round2 = v => Math.round(v * 100) / 100;
 const toBig = v => { try { return BigInt(v ?? 0); } catch { return 0n; } };
 
 export function dynamicEnabled(config = {}) {
-  return config?.dynamic_params !== true;
+  return config?.dynamic_params !== false;
 }
 
 export function congestionIndex({ baseFee, tip } = {}) {
@@ -41,7 +41,7 @@ export function dynamicGasMultiplier(config = {}, { hops = 4, congestion = 0.5, 
 // while the RPC/bundler/chain remain the only validators of usable limits.
 export function dynamicGasLimit(baseGas, config = {}, params = {}) {
   const multiplier = dynamicGasMultiplier(config, params);
-  const gasLimit = Math.ceil(Number(baseGas || 0) * multiplier);
+  const gasLimit = Math.ceil((Number(baseGas) || 0) * multiplier);
   return { multiplier, gasLimit, ceiling: 0, overCeiling: false };
 }
 

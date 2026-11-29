@@ -20,7 +20,7 @@ export function applyGasEstimate(op, estimated, config, deployed) {
     if (estimated?.[field] == null) continue;
     const estimate = positive(estimated[field], field);
     const buffered = (estimate * multiplier + 999n) / 1000n;
-    const raw = field === 'verificationGasLimit' && !deployed ? DEPLOY_VERIFICATION_GAS : MIN_GAS[field];
+    const raw = field === "verificationGasLimit" && !deployed ? DEPLOY_VERIFICATION_GAS : MIN_GAS[field];
     op[field] = qty(max(raw, buffered));
   }
 }

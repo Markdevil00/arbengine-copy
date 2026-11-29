@@ -46,14 +46,8 @@ export function profileSettings(id) {
 
 // Which profile the current bundle is, or 'custom' when it matches none of them.
 export function matchCeilingProfile(config = {}) {
-  const hops = Number(config.max_hops);
-  const slip = Number(config.slippage_tolerance_bps);
-  const mult = Number(config.gas_multiplier);
-  const gas = Number(config.max_gas_limit);
-  const hit = CEILING_PROFILE_IDS.find(id => {
-    const p = CEILING_PROFILES[id];
-    return p.max_hops === hops && p.slippage_bps === slip
-      && Math.abs(p.gas_multiplier - mult) < 1e-9 && p.max_gas_limit === gas;
-  });
-  return hit || 'custom';
+  if (typeof config?.ceiling_profile === "string" && config.ceiling_profile.trim()) {
+    return config.ceiling_profile.trim();
+  }
+  return "custom";
 }

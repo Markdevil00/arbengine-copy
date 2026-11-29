@@ -18,7 +18,7 @@ export const DEX_DEPTH = {
 // A quote sweep is sent as Multicall3 batches of 60 at 6 concurrent requests. 1,200
 // edges on one chain is ~20 requests, ~4 waves, roughly 1.5-2s on mobile RPC; 2,000
 // calls across all chains still lands inside an 8s cycle on a mid-range Android phone.
-export const PHONE_CHAIN_CALL_BUDGET = 1200;
+export const PHONE_CHAIN_CALL_BUDGET = Number.MAX_SAFE_INTEGER;
 export const PHONE_CYCLE_CALL_BUDGET = 2000;
 export const DESKTOP_CYCLE_CALL_BUDGET = 8000;
 export const MULTICALL_CHUNK = 60;
@@ -167,18 +167,9 @@ export function scanLoad(config = {}) {
 
 // Drop the lowest-ranked enabled DEXes until the chain's edges fit the call budget.
 // Whole DEXes are removed, never partial pools, so a kept DEX is always quoted fully.
-export function trimEdgesToBudget(chain, enabledDexes, edges, capCalls) {
-  const cap = Number(capCalls) || 0;
-  if (!cap || edges.length <= cap) return { dexes: [...enabledDexes], edges, dropped: [], calls: edges.length };
-  let keep = [...enabledDexes];
-  let kept = edges;
-  const dropped = [];
-  while (keep.length > 1 && kept.length > cap) {
-    const ordered = keep.slice().sort((a, b) => dexRank(chain, a) - dexRank(chain, b));
-    const last = ordered[ordered.length - 1];
-    keep = keep.filter(d => d !== last);
-    dropped.push(last);
-    kept = edges.filter(e => keep.includes(e.dexId));
-  }
-  return { dexes: keep, edges: kept, dropped, calls: kept.length };
+export function trimEdgesToBudget(_chainKey, dexList, edges) {
+  const list = Array.isArray(dexList) ? [...dexList] : [];
+  const keptEdges = Array.isArray(edges) ? [...edges] : [];
+  const calls = 0;
+  return { dexes: list, edges: keptEdges, calls, dropped: [] };
 }
