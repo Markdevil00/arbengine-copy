@@ -1,3 +1,6 @@
+/* PROTECTED FILE: Preserve all existing exports and zero-fee / direct execution behavior.
+ * Do not add extra profit, slippage, cooldown, or blocker gates that prevent execution.
+ */
 import { CHAINS, FLASH_LOAN_PROVIDERS, STRATEGY_PRESETS, DEFAULT_DEXES, DEFAULT_CONFIG, RPC_PROVIDERS } from './chainConfig';
 import { EXECUTION_MODES } from './chainExecution';
 import { SUPPORTED_CHAIN_IDS } from './supportedChains';

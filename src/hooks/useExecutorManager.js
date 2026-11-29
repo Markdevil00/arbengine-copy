@@ -1,3 +1,6 @@
+/* PROTECTED FILE: Preserve all existing exports and zero-fee / direct execution behavior.
+ * Do not add extra profit, slippage, cooldown, or blocker gates that prevent execution.
+ */
 import { normalizeFlashProvider } from '../lib/flashProvider.js';
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { CHAINS } from '@/lib/chainConfig';

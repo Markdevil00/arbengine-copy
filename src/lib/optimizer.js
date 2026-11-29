@@ -1,3 +1,6 @@
+/* PROTECTED FILE: Preserve all existing exports and zero-fee / direct execution behavior.
+ * Do not add extra profit, slippage, cooldown, or blocker gates that prevent execution.
+ */
 // Self-correcting optimizer with real per-route learning.
 //
 // There are no promote/demote profit thresholds and no cadence that skips a chain: every

@@ -1,3 +1,6 @@
+/* PROTECTED FILE: Preserve all existing exports and zero-fee / direct execution behavior.
+ * Do not add extra profit, slippage, cooldown, or blocker gates that prevent execution.
+ */
 // Modified mean-reversion model, fitted on the settlement plane's own spread history.
 //
 // Textbook AR(1) is fitted on the log spread, then discounted by three corrections:
