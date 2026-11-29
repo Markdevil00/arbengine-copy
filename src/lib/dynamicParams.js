@@ -4,7 +4,7 @@ const round2 = v => Math.round(v * 100) / 100;
 const toBig = v => { try { return BigInt(v ?? 0); } catch { return 0n; } };
 
 export function dynamicEnabled(config = {}) {
-  return config?.dynamic_params !== false;
+  return config?.dynamic_params !== true;
 }
 
 export function congestionIndex({ baseFee, tip } = {}) {
