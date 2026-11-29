@@ -62,7 +62,7 @@ export function priceResult(raw, ctx) {
   const slipBps = dynamicSlippageBps(config, { hops: raw.steps.length, spreadBps: ctx.spreadBps, congestion });
   const slip = BigInt(slipBps);
   const steps = raw.steps.map((s, i) => {
-    const tol = slip * BigInt(i + 1) > 9999n ? 9999n : slip * BigInt(i + 1);
+    const tol = slip > 9999n ? 9999n : slip;
     return { ...s, minOut: ((BigInt(s.amountOut) * (10000n - tol)) / 10000n).toString() };
   });
   const flashFee = (raw.amountIn * BigInt(provider.feeBps)) / 10000n;
@@ -105,6 +105,5 @@ export function priceResult(raw, ctx) {
 
 // Profitability is the only gate. Any positive exact net is executable; nothing else is.
 export function classify(netUnits) {
-  const n = typeof netUnits === 'bigint' ? netUnits : usdUnits(netUnits);
-  return n > 0n ? 'executable' : 'unprofitable';
+  return BigInt(netUnits || 0) > 0n ? 'profitable' : 'unprofitable';
 }

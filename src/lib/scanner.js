@@ -350,7 +350,10 @@ export async function scanChain(chain, config, log, options = {}) {
         const k = loopKey(p.route);
         if (usePlane) attachNet(chain, k, b.netUsdUnits, b.sizeUsd);
         const status = classify(b.netUsdUnits);
+      const notionalUnits = BigInt(Math.max(1, Math.round((Number(b.sizeUsd) || 0) * 1e6)));
+      const marginBps = Number((BigInt(b.netUsdUnits || 0) * 10000n) / notionalUnits);
         candidates.push({
+        marginBps,
           ...b,
           reversionScore: p.reversion?.weight ?? 1,
           halfLifePolls: p.reversion?.halfLifePolls ?? null,

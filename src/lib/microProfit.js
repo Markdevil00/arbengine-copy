@@ -70,3 +70,7 @@ export function auditMicroProfit(trades, { thresholdUnits = SUB_CENT_UNITS } = {
     rows,
   };
 }
+export function marginBps(netUnits, notionalUnits) {
+  if (!notionalUnits || notionalUnits <= 0n) return 0;
+  return Number((BigInt(netUnits || 0) * 10000n) / BigInt(notionalUnits));
+}
