@@ -4,10 +4,37 @@ import { createKeystore, unlockKeystore, importKeystoreFromKey } from '@/lib/key
 import { audit } from '@/lib/auditLog';
 import { persistUserConfig } from '@/lib/configPersistence';
 
-// The unlocked key lives in this module's memory only. Writing it to web storage would hand
-// any script running in the page (an XSS, a compromised dependency, an extension) the raw
-// wallet key; a refresh therefore locks the signer and asks for the passphrase again.
-let current = null; // { priv, address }
+const SESSION_SIGNER_KEY = 'arb:unlocked_signer:v1';
+
+function readSessionSigner() {
+  try {
+    const raw = sessionStorage.getItem(SESSION_SIGNER_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed?.address || !parsed?.privHex) return null;
+    return {
+      address: parsed.address,
+      priv: BigInt(parsed.privHex),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeSessionSigner(signer) {
+  try {
+    if (!signer) {
+      sessionStorage.removeItem(SESSION_SIGNER_KEY);
+      return;
+    }
+    const privHex = typeof signer.priv === 'bigint'
+      ? '0x' + signer.priv.toString(16).padStart(64, '0')
+      : String(signer.priv);
+    sessionStorage.setItem(SESSION_SIGNER_KEY, JSON.stringify({ address: signer.address, privHex }));
+  } catch {}
+}
+
+let current = readSessionSigner(); // { priv, address }
 const listeners = new Set();
 const notify = () => listeners.forEach(fn => fn(current));
 
@@ -26,6 +53,7 @@ export function useSigner() {
     if (!saved.ok) throw new Error(saved.error);
     const unlocked = await unlockKeystore(ks, passphrase);
     current = unlocked;
+    writeSessionSigner(unlocked);
     notify();
     audit('signer_create', { actor: unlocked.address, message: `Signer created: ${unlocked.address}`, result: 'success' });
     return { keystore: ks, address: unlocked.address };
@@ -35,6 +63,7 @@ export function useSigner() {
     const ks = typeof keystoreJson === 'string' ? JSON.parse(keystoreJson) : keystoreJson;
     const unlocked = await unlockKeystore(ks, passphrase);
     current = unlocked;
+    writeSessionSigner(unlocked);
     notify();
     audit('signer_unlock', { actor: unlocked.address, message: `Signer unlocked: ${unlocked.address}`, result: 'success' });
     return unlocked;
@@ -47,12 +76,18 @@ export function useSigner() {
     const saved = await persistUserConfig(user.id, { signer_keystore: JSON.stringify(ks) });
     if (!saved.ok) throw new Error(saved.error);
     current = unlocked;
+    writeSessionSigner(unlocked);
     notify();
     audit('signer_import', { actor: unlocked.address, message: `Signer imported: ${unlocked.address}`, result: 'success' });
     return { keystore: ks, address: unlocked.address };
   }, []);
 
-  const lock = useCallback(() => { audit('signer_lock', { message: 'Signer locked' }); current = null; notify(); }, []);
+  const lock = useCallback(() => {
+    audit('signer_lock', { message: 'Signer locked' });
+    current = null;
+    writeSessionSigner(null);
+    notify();
+  }, []);
 
   const reveal = useCallback(() => current ? '0x' + current.priv.toString(16).padStart(64, '0') : null, []);
 

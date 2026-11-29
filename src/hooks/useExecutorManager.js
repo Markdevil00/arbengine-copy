@@ -56,7 +56,7 @@ export async function checkChain(chain, config, signer, addLog) {
           .catch((err) => ({ ok: false, err: err.message }))
       : Promise.resolve({ ok: false, err: 'No flash vault configured' }),
     !direct && signer?.address
-      ? withTimeout(getSmartAccountAddress(signer), RPC_TIMEOUT_MS, 'SmartAccount')
+      ? withTimeout(getSmartAccountAddress(rpcUrl, signer.address), RPC_TIMEOUT_MS, 'SmartAccount')
           .then((addr) => ({ ok: true, addr }))
           .catch((err) => ({ ok: false, err: err.message }))
       : Promise.resolve({ ok: !!signer?.address, addr: signer?.address || '' }),
@@ -203,7 +203,7 @@ export function useExecutorManager({ config, signer, addLog, onSave, deployFn })
 
   useEffect(() => {
     if (config && !scanning) scanAll();
-  }, [config?.executor_contracts, config?.cdp_paymaster_url, config?.gas_sponsorship_mode]);
+  }, [config?.executor_contracts, config?.cdp_paymaster_url, config?.gas_sponsorship_mode, signer?.address]);
 
   const deployChain = useCallback(async (chain) => {
     if (!signerRef.current) {
