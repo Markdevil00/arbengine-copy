@@ -1,5 +1,6 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.54';
 import { keccak_256 } from 'npm:js-sha3@0.9.3';
+import { secrets } from 'base44:runtime';
 
 // Settlement, not simulation: every trade that reached a transaction hash is re-read
 // on chain and its real ArbExecuted profit is booked. A fill the browser could not
@@ -40,6 +41,28 @@ const SETTLEMENT_RPC = {
 const ADDRESS_RE = /^0x[0-9a-f]{40}$/;
 
 const settlementRpcUrl = (chain) => SETTLEMENT_RPC[String(chain || '').toLowerCase()] || null;
+
+// The executor a fill is verified against has to come from a source the trade owner cannot
+// edit. The per-user config field is writable, so on its own it only names a candidate: a
+// user could point it at their own contract that emits ArbExecuted with any profit. The
+// builder owns SETTLEMENT_EXECUTORS ({"base": "0x…"} or {"base": ["0x…", …]}) and only an
+// address listed there can book a fill.
+const EXECUTORS_SECRET = 'SETTLEMENT_EXECUTORS';
+
+function trustedExecutors(chain) {
+  let raw = '';
+  try { raw = String(secrets.get(EXECUTORS_SECRET) || ''); } catch { return new Set(); }
+  if (!raw) return new Set();
+  let map = null;
+  try { map = JSON.parse(raw); } catch { return new Set(); }
+  const entry = map && typeof map === 'object' ? map[String(chain || '').toLowerCase()] : null;
+  const list = Array.isArray(entry) ? entry : [entry];
+  return new Set(
+    list
+      .filter((a) => typeof a === 'string' && ADDRESS_RE.test(a.trim().toLowerCase()))
+      .map((a) => a.trim().toLowerCase()),
+  );
+}
 
 async function rpc(url, method, params) {
   const res = await fetch(url, {
@@ -123,9 +146,15 @@ async function finalizeTrade(base44, trade, cfg, now) {
   if (!rpcUrl) return { id: trade.id, outcome: 'skipped', reason: `no settlement endpoint for ${trade.chain}` };
   // Without a recorded executor there is nothing to verify a fill against, so the trade is
   // left alone rather than booked on an unauthenticated log from any contract.
-  const executor = String((cfg?.executor_contracts || {})[trade.chain] || '');
-  if (!ADDRESS_RE.test(executor.toLowerCase())) {
+  const executor = String((cfg?.executor_contracts || {})[trade.chain] || '').toLowerCase();
+  if (!ADDRESS_RE.test(executor)) {
     return { id: trade.id, outcome: 'skipped', reason: `no executor contract recorded for ${trade.chain}; settlement cannot be verified` };
+  }
+  // Server-side allowlist: a config field the trade owner can rewrite is not proof of which
+  // contract is this app's executor, so an address that is not on the builder-owned list
+  // never books profit, whatever event it emitted.
+  if (!trustedExecutors(trade.chain).has(executor)) {
+    return { id: trade.id, outcome: 'skipped', reason: `executor ${executor} on ${trade.chain} is not on the server-side settlement allowlist; profit was not booked` };
   }
 
   const receipt = await rpc(rpcUrl, 'eth_getTransactionReceipt', [trade.tx_hash]);

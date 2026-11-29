@@ -72,8 +72,8 @@ export function readConfigCache(userId) {
 // Credentials never reach localStorage: they stay in module memory for this tab and are
 // restored from the synced account record on the next load. Any script in the page can read
 // localStorage, and unlike the session it would keep the keys forever.
-const SECRET_KEYS = ['rpc_provider_key', 'cdp_client_api_key'];
-function withoutSecrets(obj) {
+export const SECRET_KEYS = ['rpc_provider_key', 'cdp_client_api_key'];
+export function withoutSecrets(obj) {
   if (!obj || typeof obj !== 'object') return obj;
   const copy = { ...obj };
   for (const key of SECRET_KEYS) delete copy[key];

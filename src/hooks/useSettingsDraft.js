@@ -1,9 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/lib/AuthContext';
-import { CONFIG_MAPS, REPLACE_MAPS, configStorageKey, mergeConfig } from '@/lib/configPersistence';
+import { CONFIG_MAPS, REPLACE_MAPS, SECRET_KEYS, configStorageKey, mergeConfig, withoutSecrets } from '@/lib/configPersistence';
 
+// Credentials stay in this tab's memory only. A draft is written to localStorage, which any
+// script in the page can read and which never expires, so secret fields are stripped there
+// and restored from the synced account record instead. A draft saved by an older build is
+// scrubbed on first read.
 const readDraft = key => {
-  try { return JSON.parse(localStorage.getItem(key) || '{}'); } catch { return {}; }
+  try {
+    const stored = JSON.parse(localStorage.getItem(key) || '{}') || {};
+    if (!SECRET_KEYS.some(k => k in stored)) return stored;
+    const scrubbed = withoutSecrets(stored);
+    localStorage.setItem(key, JSON.stringify(scrubbed));
+    return scrubbed;
+  } catch { return {}; }
 };
 
 export default function useSettingsDraft(config, section) {
@@ -17,7 +27,7 @@ export default function useSettingsDraft(config, section) {
   const retain = next => {
     current.current = next;
     setDraft(next);
-    try { localStorage.setItem(key, JSON.stringify(next)); setError(''); }
+    try { localStorage.setItem(key, JSON.stringify(withoutSecrets(next))); setError(''); }
     catch { setError('Browser storage is unavailable; click Save settings to retain these inputs in your account.'); }
   };
   const setLocal = update => {
