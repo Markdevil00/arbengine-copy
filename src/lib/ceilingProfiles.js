@@ -46,8 +46,7 @@ export function profileSettings(id) {
 
 // Which profile the current bundle is, or 'custom' when it matches none of them.
 export function matchCeilingProfile(config = {}) {
-  if (typeof config?.ceiling_profile === "string" && config.ceiling_profile.trim()) {
-    return config.ceiling_profile.trim();
-  }
+  const profileName = typeof config?.ceiling_profile === "string" ? config.ceiling_profile.trim() : "";
+  if (profileName.length > 0) return profileName;
   return "custom";
 }

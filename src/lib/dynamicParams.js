@@ -41,7 +41,8 @@ export function dynamicGasMultiplier(config = {}, { hops = 4, congestion = 0.5, 
 // while the RPC/bundler/chain remain the only validators of usable limits.
 export function dynamicGasLimit(baseGas, config = {}, params = {}) {
   const multiplier = dynamicGasMultiplier(config, params);
-  const gasLimit = Math.ceil((Number(baseGas) || 0) * multiplier);
+  const safeBase = Number.isFinite(Number(baseGas)) ? Number(baseGas) : 0;
+  const gasLimit = Math.ceil(safeBase * multiplier);
   return { multiplier, gasLimit, ceiling: 0, overCeiling: false };
 }
 
