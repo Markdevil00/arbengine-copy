@@ -1,6 +1,8 @@
 import { CHAINS, FLASH_LOAN_PROVIDERS, STRATEGY_PRESETS, DEFAULT_DEXES, DEFAULT_CONFIG, RPC_PROVIDERS } from './chainConfig';
 import { EXECUTION_MODES } from './chainExecution';
-import { SUPPORTED_CHAIN_IDS } from './chainIds';
+import { SUPPORTED_CHAIN_IDS } from './supportedChains';
+
+export { DEFAULT_CONFIG };
 
 const clampNum = (val, lo, hi, fallback) => {
   const n = Number(val);
@@ -118,7 +120,7 @@ export function sanitizeConfig(input = {}) {
   const executorLaunchRegistry = Object.fromEntries(
     validChains.map((ch) => {
       const r = src.executor_launch_registry?.[ch];
-      return [ch, typeof r === 'string' ? r.trim() : ''];
+      return [ch, r && typeof r === 'object' ? r : ''];
     })
   );
 
@@ -177,7 +179,7 @@ export function sanitizeConfig(input = {}) {
     token_blacklist: Array.isArray(src.token_blacklist) ? src.token_blacklist : [],
     auto_execute: Boolean(src.auto_execute ?? PROFITABLE_DEFAULTS.auto_execute),
     dry_run_mode: Boolean(src.dry_run_mode ?? PROFITABLE_DEFAULTS.dry_run_mode),
-    c_is_active: src.c_is_active !== false,
+    is_active: src.is_active !== false,
     rpc_urls: rpcUrls,
     ws_rpc_urls: wsRpcUrls,
     executor_contracts: executorContracts,
@@ -196,7 +198,7 @@ export function sanitizeConfig(input = {}) {
   };
 }
 
-export function computeCostModelConfig(config = {}) {
+export function computeCostModel(config = {}) {
   const provider = config.flash_loan_provider || PROFITABLE_DEFAULTS.flash_loan_provider;
   const flashFeeBps = provider === 'aave_v3' ? 5 : 0;
   const slipBps = clampNum(
