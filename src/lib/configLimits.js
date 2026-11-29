@@ -68,11 +68,11 @@ export function sanitizeConfig(input = {}) {
     ? src.flash_loan_provider
     : PROFITABLE_DEFAULTS.flash_loan_provider;
 
-  const strategyPreset = Object.keys(STRATEGY_PRESETS).includes(src.strategy_preset)
+  const strategyPreset = STRATEGY_PRESETS.includes(src.strategy_preset)
     ? src.strategy_preset
     : 'custom';
 
-  const rpcProvider = Object.keys(RPC_PROVIDERS).includes(src.rpc_provider)
+  const rpcProvider = RPC_PROVIDERS.includes(src.rpc_provider)
     ? src.rpc_provider
     : 'public';
 
