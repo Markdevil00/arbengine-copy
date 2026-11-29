@@ -41,7 +41,7 @@ const knobs = (config = {}) => {
   const num = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);
   return {
     probeUsd: Math.max(0.01, num(config.probe_size_usd, 10)),
-    minTradeUsd: Math.max(0.01, num(config.min_trade_size_usd, 0.01)),
+    minTradeUsd: num(config.min_trade_size_usd, 0),
     gridPoints: Math.min(24, Math.max(4, Math.floor(num(config.size_grid_points, 14)))),
     verifyLimit: Math.min(400, Math.max(8, Math.floor(num(config.verify_limit, 96)))),
     maxPlans: Math.min(40, Math.max(1, Math.floor(num(config.max_plans_per_chain, 12)))),

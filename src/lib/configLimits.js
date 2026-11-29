@@ -24,11 +24,11 @@ const toNonNegNum = (val, fallback) => {
 
 export const CONFIG_LIMITS = {
   max_hops: { min: 1, max: 6, step: 1, recommended: 3 },
-  slippage_tolerance_bps: { min: 1, max: 500, step: 1, recommended: 30 },
+  slippage_tolerance_bps: { min: 1, max: 10000, step: 1, recommended: 30 },
   scan_interval_ms: { min: 500, max: 60000, step: 100, recommended: 3000 },
   gas_multiplier: { min: 1, max: 5, step: 0.05, recommended: 1.15 },
   max_gas_limit: { min: 0, max: Number.MAX_SAFE_INTEGER, step: 1, recommended: 0 },
-  max_trade_size_usd: { min: 0, max: Number.POSITIVE_INFINITY, step: 1, recommended: 0 },
+  max_trade_size_usd: { min: 0, max: Number.MAX_SAFE_INTEGER, step: 1, recommended: Number.MAX_SAFE_INTEGER},
   min_trade_size_usd: { min: 0, max: Number.POSITIVE_INFINITY, step: 0.01, recommended: 1 },
   probe_size_usd: { min: 0, max: Number.POSITIVE_INFINITY, step: 0.01, recommended: 10 },
   size_grid_points: { min: 2, max: 32, step: 1, recommended: 12 },

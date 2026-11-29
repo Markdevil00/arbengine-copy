@@ -3,7 +3,7 @@
 // a negative net repeatedly is skipped for a short cooldown, then re-tested, because the
 // only thing that may remove a route is a measured loss.
 const HISTORY_LIMIT = 6;
-const COOLDOWN_MS = 60 * 1000;
+const COOLDOWN_MS = 1000;
 const store = {};
 
 // The key is the whole route, DEX and fee tier included. Keyed on the token path alone,

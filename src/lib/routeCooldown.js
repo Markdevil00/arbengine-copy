@@ -14,8 +14,8 @@ import { simulateBatch } from './simulate';
 import { usdToBaseUnits } from './pricing';
 
 const KEY = 'arb_route_cooldown_v1';
-const BASE_MS = 60 * 1000;
-const MAX_MS = 30 * 60 * 1000;
+const BASE_MS = 1000;
+const MAX_MS = 3000;
 const PING_USD = 10;
 const MAX_ENTRIES = 200;
 
