@@ -216,7 +216,7 @@ export function buildProviderUrls(provider, apiKey) {
 
 export const DEFAULT_DEXES = [
   'uniswap_v3', 'pancakeswap_v3', 'aerodrome', 'velodrome', 'sushiswap',
-  'baseswap', 'camelot', 'quickswap', 'uniswap_v2', 'pancakeswap_v2', 'trader_joe'];
+  'baseswap', 'camelot', 'quickswap', 'uniswap_v2', 'pancakeswap_v2'];
 
 export const DEFAULT_CONFIG = {
   config_name: 'Default',
@@ -228,11 +228,11 @@ export const DEFAULT_CONFIG = {
   gas_multiplier: 1.18,
   max_gas_limit: 10000000,
   ceiling_profile: 'balanced',
-  max_trade_size_usd: 50000,
-  min_trade_size_usd: 0.01,
+  max_trade_size_usd: 500000,
+  min_trade_size_usd: 1.00,
   probe_size_usd: 1.25,
   size_grid_points: 14,
-  verify_limit: 96,
+  verify_limit: 76,
   max_plans_per_chain: 12,
   price_cache_ms: 60000,
   dead_pool_ttl_ms: 60000,
@@ -242,7 +242,7 @@ export const DEFAULT_CONFIG = {
   persistence_retention_bps: 6000,
   dexes_enabled: DEFAULT_DEXES,
   dexes_by_chain: {},
-  per_chain_call_budget: 1200,
+  per_chain_call_budget: 350,
   token_whitelist: [],
   token_blacklist: [],
   auto_execute: true,

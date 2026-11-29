@@ -17,7 +17,7 @@ const OWNER = selector('owner()');
 const RECEIVER = selector('profitReceiver()');
 
 async function feeData(rpcUrl) {
-  let tip = 1000000n;
+  let tip = 10000000n;
   try { tip = BigInt(await rpc(rpcUrl, 'eth_maxPriorityFeePerGas', [])); } catch { /* default tip */ }
   const block = await rpc(rpcUrl, 'eth_getBlockByNumber', ['latest', false]);
   const base = block?.baseFeePerGas ? BigInt(block.baseFeePerGas) : 0n;
