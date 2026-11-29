@@ -40,14 +40,11 @@ export function paymasterUrl(config, chain) {
 
 export function chainMode(config, chain) {
   if (!chain || !SUPPORTED_CHAIN_IDS?.includes?.(chain)) return 'scan_only';
-  const explicit = config?.execution_modes?.[chain];
+  const explicit = config?.chain_execution_modes?.[chain] ?? config?.execution_modes?.[chain];
   if (typeof explicit === 'string' && EXECUTION_MODES.includes(explicit)) {
-    if (explicit === 'cdp_paymaster' && !paymasterUrl(config, chain)) {
-      return 'scan_only';
-    }
     return explicit;
   }
-  return 'scan_only';
+  return 'cdp_paymaster';
 }
 
 export function executesOnChain(config, chain) {
