@@ -64,7 +64,7 @@ export function sanitizeConfig(input = {}) {
   const chainsEnabled = rawChains.filter((ch) => validChains.includes(ch));
   const finalChains = chainsEnabled.length > 0 ? chainsEnabled : ['base'];
 
-  const provider = Object.keys(FLASH_LOAN_PROVIDERS).includes(src.flash_loan_provider)
+  const provider = FLASH_LOAN_PROVIDERS.includes(src.flash_loan_provider)
     ? src.flash_loan_provider
     : PROFITABLE_DEFAULTS.flash_loan_provider;
 
