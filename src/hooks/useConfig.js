@@ -7,7 +7,7 @@ import {
   readConfigCache,
   configStorageKey,
   invalidateConfigCache,
-} from '@/lib/configStore';
+} from '@/lib/configPersistence';
 
 export function useConfig() {
   const { user } = useAuth();

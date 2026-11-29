@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { CHAINS } from '@/lib/chainConfig';
 import { rpc, isContract } from '@/lib/rpcProvider';
-import { getMergedTokens, verifyToken, addCustomToken, removeCustomToken } from '@/lib/tokenCatalog';
+import { getMergedTokens, verifyToken, addCustomToken, removeCustomToken } from '@/lib/tokenProvisioning';
 import { audit } from '@/lib/auditLog';
 import { getSmartAccountAddress } from '@/lib/paymaster';
 import { isWalletAddress, policyConfirmed, isCdpEndpoint } from '@/lib/cdpPolicy';

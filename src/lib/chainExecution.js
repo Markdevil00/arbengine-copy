@@ -1,4 +1,5 @@
-import { CHAINS, SUPPORTED_CHAIN_IDS } from './chainConfig';
+import { CHAINS } from './chainConfig';
+import { SUPPORTED_CHAIN_IDS } from './supportedChains';
 
 export const EXECUTION_MODES = ['scan_only', 'cdp_paymaster', 'direct_eoa', 'custom_paymaster'];
 
