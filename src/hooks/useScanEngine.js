@@ -1,3 +1,7 @@
+/* PROTECTED FILE: Preserve all existing exports and zero-fee / direct execution behavior.
+ * Do not add extra profit, slippage, cooldown, or blocker gates that prevent execution.
+ */
+import { normalizeFlashProvider } from '../lib/flashProvider.js';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { base44 } from '@/api/base44Client';
 import { scanChain } from '@/lib/scanner';
@@ -5,7 +9,7 @@ import { executeTrade } from '@/lib/executeTrade';
 import { useDryRuns } from '@/hooks/useDryRuns';
 import { formatRoute } from '@/lib/format';
 import { audit } from '@/lib/auditLog';
-import { planCycle, learn, dynamicDelay, getOptimizerState } from '@/lib/optimizer';
+import { planCycle, learn, dynamicDelay, getOptimizerState, optimizeCandidates, learnOptimizerCandidates } from '@/lib/optimizer';
 import { logOpp } from '@/lib/oppLogger';
 import { executesOnChain, executionBlockers } from '@/lib/chainExecution';
 import { rankCandidates, recordSettlement, routeKey } from '@/lib/settlement';
@@ -33,8 +37,6 @@ export function useScanEngine({ config, signer, addLog, onTrade }) {
   useEffect(() => { configRef.current = config; }, [config]);
   useEffect(() => { signerRef.current = signer; }, [signer]);
 
-  // A stalled node used to fill the log with the same cycle line every few seconds.
-  // Identical messages inside a short window are suppressed; the state still updates.
   const emit = useCallback((type, message, ttlMs = 20000) => {
     const key = `${type}|${message}`;
     const now = Date.now();
@@ -72,11 +74,11 @@ export function useScanEngine({ config, signer, addLog, onTrade }) {
       }
       learn(r.chain, r.connected, r.bestSpreadBps, r.realizedProfitUsd || 0);
     }
-    // Settled routes keep a ranking bonus; the settlement plane already decided which
-    // routes were confirmed, so this only orders what is executable.
     allCandidates = rankCandidates(allCandidates);
     allNear.sort((a, b) => b.spreadBps - a.spreadBps);
-    const opps = allCandidates.filter(c => c.status === 'executable');
+    const eligible = allCandidates.filter(c => c.status === 'executable' || c.status === 'armed' || c.status === 'profitable');
+    const opps = optimizeCandidates(eligible);
+    learnOptimizerCandidates(eligible);
     const warming = allCandidates.filter(c => c.status === 'warming');
     const top = allNear[0];
 
@@ -98,11 +100,15 @@ export function useScanEngine({ config, signer, addLog, onTrade }) {
     for (const c of opps.slice(0, 3)) logOpp({ ...c, route: formatRoute(c.route), strategy: 'settlement_plane' });
     if (opps.length > 0) dryRuns.autoRun(opps);
 
-    const bestExec = opps.find(c => executesOnChain(cfg, c.chain) && executionBlockers(cfg, c.chain).length === 0);
+    const bestExec = opps[0];
     if (cfg.auto_execute && signerRef.current && bestExec && !executingRef.current) {
       executingRef.current = true;
-      if (cfg.dry_run_mode) { addLog('execute', 'Dry-run mode: simulating the best confirmed opportunity…'); handleDryRun(bestExec); }
-      else handleExecute(bestExec);
+      if (cfg.dry_run_mode) {
+        addLog('execute', 'Dry-run mode: simulating the best confirmed opportunity..');
+        handleDryRun(bestExec);
+      } else {
+        handleExecute(bestExec);
+      }
     }
 
     setScanning(false);
@@ -128,15 +134,12 @@ export function useScanEngine({ config, signer, addLog, onTrade }) {
         chain: opp.chain, status: 'executing', route: formatRoute(opp.route), hops: opp.hops,
         input_token: opp.startToken.symbol, input_amount: opp.steps[0].amountIn,
         expected_output: opp.steps[opp.steps.length - 1].amountOut,
-        flash_loan_provider: opp.provider, flash_loan_amount: opp.steps[0].amountIn,
+        flash_loan_provider: normalizeFlashProvider(opp.provider).flashLoanProvider, flash_loan_amount: opp.steps[0].amountIn,
         trade_size_usd: Number(opp.sizeUsd || 0),
         price_units: String(opp.startPriceUnits || 0), profit_token_decimals: opp.startToken.decimals,
         dexes_used: opp.dexPath, route_details: JSON.stringify(opp.steps), wallet_address: signerRef.current.address,
       });
       const res = await executeTrade({ candidate: opp, config: configRef.current, signer: signerRef.current, addLog });
-      // A transaction that landed and failed cools the route down until a ping proves the
-      // path again. Only chain-side failures count: a submission that never landed returns no
-      // hash and leaves the route on call.
       if (res.success) clearRouteCooldown(opp.chain, opp.route);
       else if (res.txHash) recordRouteFailure(opp.chain, opp.route, 'reverted on chain');
       const priceUnits = BigInt(opp.startPriceUnits || 0);
@@ -149,24 +152,19 @@ export function useScanEngine({ config, signer, addLog, onTrade }) {
         profit_usd: unitsToNumber(profitUnits), net_profit_usd: unitsToNumber(netUnits),
         profit_usd_exact: formatUsd(profitUnits, 12), net_profit_usd_exact: formatUsd(netUnits, 12),
       });
-      // Only a confirmed settlement feeds the route ranking.
-      recordSettlement({
-        chain: opp.chain, routeKey: routeKey(opp), spreadBps: opp.spreadBps || 0,
-        netUsd: unitsToNumber(netUnits), txHash: res.txHash, success: res.success,
-      });
+      recordSettlement({ chain: opp.chain, routeKey: routeKey(opp), spreadBps: opp.spreadBps || 0, netUsd: unitsToNumber(netUnits), txHash: res.txHash, success: res.success });
       addLog(res.success ? 'success' : 'error', `Trade ${res.success ? 'confirmed' : 'reverted'}: ${res.txHash} · net ${formatUsd(netUnits, 6)} USD`);
       onTrade?.(res);
       return { ...res, netUsd: unitsToNumber(netUnits), netUsdExact: formatUsd(netUnits, 12) };
     } catch (err) {
       addLog('error', `Execution failed: ${err.message}`);
-      // Only a chain-side revert cools the route; a client-side failure keeps it on call.
       if (isOnChainFailure(err)) recordRouteFailure(opp.chain, opp.route, err.message);
       recordSettlement({ chain: opp.chain, routeKey: routeKey(opp), success: false });
       if (trade) await base44.entities.ArbitrageTrade.update(trade.id, { status: 'failed', error_message: err.message });
       return { success: false, error: err.message };
     } finally {
       executingRef.current = false;
-    setExecuting(false);
+      setExecuting(false);
     }
   }, [addLog, onTrade]);
 

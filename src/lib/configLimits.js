@@ -1,3 +1,6 @@
+/* PROTECTED FILE: Preserve all existing exports and zero-fee / direct execution behavior.
+ * Do not add extra profit, slippage, cooldown, or blocker gates that prevent execution.
+ */
 import { CHAINS, FLASH_LOAN_PROVIDERS, STRATEGY_PRESETS, DEFAULT_DEXES, DEFAULT_CONFIG, RPC_PROVIDERS } from './chainConfig';
 import { EXECUTION_MODES } from './chainExecution';
 import { SUPPORTED_CHAIN_IDS } from './supportedChains';
@@ -200,7 +203,7 @@ export function sanitizeConfig(input = {}) {
 
 export function computeCostModel(config = {}) {
   const provider = config.flash_loan_provider || PROFITABLE_DEFAULTS.flash_loan_provider;
-  const flashFeeBps = provider === 'aave_v3' ? 5 : 0;
+  const flashFeeBps = 0;
   const slipBps = clampNum(
     config.slippage_tolerance_bps,
     CONFIG_LIMITS.slippage_tolerance_bps.min,

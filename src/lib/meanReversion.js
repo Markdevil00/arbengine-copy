@@ -1,12 +1,15 @@
 // Modified mean-reversion model, fitted on the settlement plane's own spread history.
 //
-// Textbook AR(1) is fitted on the log spread, then discounted by three corrections:
-// a Hurst (R/S) proxy that separates a reverting regime from a trending one, a
-// half-life window that rejects both noise and slow drifts, and the current z-score
-// stretch. The result is a bounded weight (0.8-1.3) used only to ORDER scan work, so
-// the limited size-sweep budget goes to routes whose spread has historically snapped
-// back. It never gates profitability: the break-even check and the exact net decide.
+// Textbook AR(1) is fitted on log spread, then discounted by a Hurst (R/S) proxy,
+// half-life window, and current z-score stretch. The bounded weight orders scan work;
+// exact net and settlement remain authoritative.
 export const REVERSION_MIN_SAMPLES = 6;
+
+const DEFAULT_FLASH_FEE_RATE = 0;
+const MAX_SAMPLES = 32;
+const MAX_UPSTREAM = 32;
+const MIN_WEIGHT = 0.8;
+const MAX_WEIGHT = 2.0;
 
 const mean = (a) => (a.length ? a.reduce((s, v) => s + v, 0) / a.length : 0);
 
@@ -84,4 +87,71 @@ export function meanReversionPrior(observations, options = {}) {
     meanSpread: mean(spreads),
     warming: false,
   };
+}
+
+// Bounded rolling prior used by the optimizer when it has its own route observations.
+export class MeanReversionPrior {
+  constructor(observations = []) {
+    this.samples = (Array.isArray(observations) ? observations : [])
+      .map(o => Number(o && typeof o === 'object' ? o.spreadBps : o))
+      .filter(Number.isFinite)
+      .slice(-MAX_SAMPLES);
+    this.mean = 0;
+    this.weight = 1;
+    this.recompute();
+  }
+
+  record(spreadBps) {
+    const value = Number(spreadBps);
+    if (!Number.isFinite(value)) return this;
+    this.samples.push(value);
+    if (this.samples.length > MAX_SAMPLES) this.samples.shift();
+    this.recompute();
+    return this;
+  }
+
+  recompute() {
+    this.mean = mean(this.samples);
+    const model = meanReversionPrior(this.samples);
+    this.weight = Math.max(MIN_WEIGHT, Math.min(1.3, model.weight));
+    this.model = model;
+    return this;
+  }
+}
+
+export function scoreMeanReversionRoute(opp, prior, flashFeeRate = DEFAULT_FLASH_FEE_RATE) {
+  const gross = Number(opp?.spreadBps ?? opp?.grossSpreadBps ?? 0);
+  const feeBps = Number.isFinite(Number(flashFeeRate)) ? Number(flashFeeRate) * 10000 : 0;
+  const netSpreadBps = gross - feeBps;
+  const weight = prior && Number.isFinite(Number(prior.weight)) ? Number(prior.weight) : 1;
+  const tieBreakBonus = (weight - 1) * 0.15;
+  return { netSpreadBps, priorWeight: weight, reversionScore: netSpreadBps + tieBreakBonus, meanReverting: weight > 1 };
+}
+
+export function selectReversionCandidates(candidates = [], priorsByKey = null, opts = {}) {
+  if (!Array.isArray(candidates) || candidates.length === 0) return [];
+  const feeRate = Number.isFinite(Number(opts?.flashFeeRate)) ? Number(opts.flashFeeRate) : DEFAULT_FLASH_FEE_RATE;
+  const feeBps = feeRate * 10000;
+  const cap = Number.isFinite(Number(opts?.maxUpstream))
+    ? Math.max(1, Math.min(MAX_UPSTREAM, Math.floor(Number(opts.maxUpstream))))
+    : MAX_UPSTREAM;
+  const minNetSpreadBps = Number.isFinite(Number(opts?.minNetSpreadBps)) ? Number(opts.minNetSpreadBps) : -Infinity;
+  const picked = [];
+
+  for (let i = 0; i < candidates.length; i++) {
+    const opp = candidates[i];
+    if (!opp) continue;
+    const gross = Number(opp.spreadBps ?? opp.grossSpreadBps ?? 0);
+    const netSpread = gross - feeBps;
+    if (!Number.isFinite(netSpread) || netSpread < minNetSpreadBps) continue;
+    const prior = priorsByKey && typeof opp._routeKey === 'string' ? priorsByKey.get(opp._routeKey) : null;
+    const weight = prior && Number.isFinite(Number(prior.weight))
+      ? Math.max(MIN_WEIGHT, Math.min(MAX_WEIGHT, Number(prior.weight)))
+      : 1;
+    const preScore = netSpread + (weight - 1) * 0.25;
+    picked.push({ idx: i, preScore, opp: { ...opp, reversionWeight: weight, reversionPreScore: preScore } });
+  }
+
+  picked.sort((a, b) => (b.preScore - a.preScore) || (a.idx - b.idx));
+  return picked.slice(0, cap).map(item => item.opp);
 }
