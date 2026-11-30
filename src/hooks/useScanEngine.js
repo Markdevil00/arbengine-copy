@@ -80,7 +80,7 @@ export function useScanEngine({ config, signer, addLog, onTrade }) {
     // routes were confirmed, so this only orders what is executable.
     allCandidates = rankCandidates(allCandidates);
     allNear.sort((a, b) => b.spreadBps - a.spreadBps);
-    const opps = allCandidates.filter(c => c.status === 'executable');
+    const opps = allCandidates.filter(c => c.status === 'executable' || c.status === 'armed');
     const warming = allCandidates.filter(c => c.status === 'warming');
     const top = allNear[0];
 
