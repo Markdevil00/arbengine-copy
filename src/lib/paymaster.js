@@ -179,6 +179,12 @@ export async function prepareUserOperation({ config, chain = 'base', cdpUrl, rpc
   const params = () => [rpcOp(op), ENTRY_POINT, qty(chainId), context];
 
   await signCurrent();
+  // A v0.6 bundler rejects a UserOperation that carries no gas fields, so the first limits
+  // come from the bundler's own estimate of this exact operation — nothing is invented —
+  // and those measured limits are what the paymaster is then asked to sponsor.
+  const seed = await rpc(endpoint, 'eth_estimateUserOperationGas', [rpcOp(op), ENTRY_POINT], 45000);
+  applyGasEstimate(op, seed);
+  await signCurrent();
   addLog?.('info', `Requesting CDP sponsorship for ${sender.slice(0, 10)}… (EntryPoint v0.6)`);
   const stub = await rpc(endpoint, 'pm_getPaymasterStubData', params(), 30000);
   applyFinalPaymasterData(op, stub);

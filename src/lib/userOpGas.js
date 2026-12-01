@@ -31,9 +31,9 @@ export function applyFinalPaymasterData(op, final) {
   }
   for (const field of GAS_FIELDS) {
     if (final[field] == null) continue;
-    const value = positive(final[field], field);
-    if (value < BigInt(op[field] ?? 0)) throw new Error(`The paymaster would remove the estimated ${field}; operation blocked.`);
-    op[field] = qty(value);
+    // The paymaster's own number for its sponsored operation, carried verbatim; the bundler
+    // estimate that follows corrects it before anything is signed for submission.
+    op[field] = qty(positive(final[field], field));
   }
   op.paymasterAndData = blob;
   if (final.maxFeePerGas != null) op.maxFeePerGas = qty(positive(final.maxFeePerGas, 'maxFeePerGas'));

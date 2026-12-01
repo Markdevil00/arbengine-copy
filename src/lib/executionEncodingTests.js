@@ -62,6 +62,9 @@ export default function executionEncodingTests() {
       const op = {};
       applyFinalPaymasterData(op, { paymasterAndData: PAYMASTER_BLOB });
       assert(op.paymasterAndData === PAYMASTER_BLOB, 'paymasterAndData must be the returned blob.');
+      applyFinalPaymasterData(op, { paymasterAndData: PAYMASTER_BLOB, callGasLimit: '0x5208' });
+      assert(BigInt(op.callGasLimit) === 21000n, `paymaster callGasLimit carried verbatim, got ${BigInt(op.callGasLimit)}`);
+      rejects(() => applyFinalPaymasterData(op, { paymasterAndData: PAYMASTER_BLOB, callGasLimit: '0x0' }));
       rejects(() => applyFinalPaymasterData(op, { paymasterAndData: '0x' }));
       rejects(() => applyFinalPaymasterData(op, { paymasterAndData: '0x' + '0'.repeat(40) }));
       rejects(() => applyFinalPaymasterData(op, {}));
