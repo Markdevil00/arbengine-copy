@@ -58,13 +58,14 @@ function providerAddresses(chain) {
   return { aavePool, balancerVault };
 }
 
+// The node's own fee quote, used verbatim: no invented tip and no doubled base fee.
 async function feeData(rpcUrl) {
-  let tip = 1000000n;
-  try { tip = BigInt(await rpc(rpcUrl, 'eth_maxPriorityFeePerGas', [])); } catch { /* use fallback tip */ }
-  const block = await rpc(rpcUrl, 'eth_getBlockByNumber', ['latest', false]);
-  const base = block?.baseFeePerGas ? BigInt(block.baseFeePerGas) : 0n;
-  const maxFeePerGas = base > 0n ? base * 2n + tip : BigInt(await rpc(rpcUrl, 'eth_gasPrice', []));
-  return { maxFeePerGas, maxPriorityFeePerGas: tip };
+  const [gp, tip] = await Promise.all([
+    rpc(rpcUrl, 'eth_gasPrice', []).catch(() => null),
+    rpc(rpcUrl, 'eth_maxPriorityFeePerGas', []).catch(() => null),
+  ]);
+  if (!gp) throw new Error('The node returned no gas price; nothing was sent.');
+  return { maxFeePerGas: BigInt(gp), maxPriorityFeePerGas: tip ? BigInt(tip) : 0n };
 }
 
 export async function deployViaCdp({ config, chain = 'base', cdpUrl, rpcUrl, owner, ownerPriv, bytecode, aavePool, balancerVault, profitReceiver, addLog, chainId = 8453 }) {

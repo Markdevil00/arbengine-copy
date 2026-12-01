@@ -133,15 +133,14 @@ async function feeData(rpcUrl, bundlerUrl) {
       return { maxFeePerGas: qty(BigInt(p.fast.maxFeePerGas)), maxPriorityFeePerGas: qty(BigInt(p.fast.maxPriorityFeePerGas)) };
     }
   } catch { /* not every bundler exposes it */ }
-  let tip = 1000000n;
-  try { tip = BigInt(await rpc(rpcUrl, 'eth_maxPriorityFeePerGas', [])); } catch { /* default tip */ }
-  const block = await rpc(rpcUrl, 'eth_getBlockByNumber', ['latest', false]);
-  const base = block?.baseFeePerGas ? BigInt(block.baseFeePerGas) : 0n;
-  if (base === 0n) {
-    const gp = BigInt(await rpc(rpcUrl, 'eth_gasPrice', []));
-    return { maxFeePerGas: qty(gp), maxPriorityFeePerGas: qty(tip) };
-  }
-  return { maxFeePerGas: qty(base * 2n + tip), maxPriorityFeePerGas: qty(tip) };
+  // The node's own quote, used verbatim: no invented tip and no doubled base fee, so the
+  // operation's limits match the price the chain charges instead of overstating it.
+  const [gp, tip] = await Promise.all([
+    rpc(rpcUrl, 'eth_gasPrice', []).catch(() => null),
+    rpc(rpcUrl, 'eth_maxPriorityFeePerGas', []).catch(() => null),
+  ]);
+  if (!gp) throw new Error('The node returned no gas price; the operation was not built.');
+  return { maxFeePerGas: qty(BigInt(gp)), maxPriorityFeePerGas: qty(tip ? BigInt(tip) : 0n) };
 }
 
 export async function prepareUserOperation({ config, chain = 'base', cdpUrl, rpcUrl, owner, ownerPriv, target, callData, calls, value = 0n, chainId = 8453, addLog, preview = false, enforceGasCeiling = false }) {

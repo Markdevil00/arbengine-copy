@@ -17,13 +17,15 @@ const OPERATOR = selector('operator()');
 const OWNER = selector('owner()');
 const RECEIVER = selector('profitReceiver()');
 
+// The node's own fee quote, used verbatim: no invented tip and no doubled base fee, so the
+// limit a transaction carries never sits above the price the chain actually charges.
 async function feeData(rpcUrl) {
-  let tip = 10000000n;
-  try { tip = BigInt(await rpc(rpcUrl, 'eth_maxPriorityFeePerGas', [])); } catch { /* default tip */ }
-  const block = await rpc(rpcUrl, 'eth_getBlockByNumber', ['latest', false]);
-  const base = block?.baseFeePerGas ? BigInt(block.baseFeePerGas) : 0n;
-  const maxFee = base > 0n ? base * 2n + tip : BigInt(await rpc(rpcUrl, 'eth_gasPrice', []));
-  return { maxFeePerGas: maxFee, maxPriorityFeePerGas: tip };
+  const [gp, tip] = await Promise.all([
+    rpc(rpcUrl, 'eth_gasPrice', []).catch(() => null),
+    rpc(rpcUrl, 'eth_maxPriorityFeePerGas', []).catch(() => null),
+  ]);
+  if (!gp) throw new Error('The node returned no gas price; nothing was sent.');
+  return { maxFeePerGas: BigInt(gp), maxPriorityFeePerGas: tip ? BigInt(tip) : 0n };
 }
 
 function readSettledProfit(receipt, executor, asset, provider) {

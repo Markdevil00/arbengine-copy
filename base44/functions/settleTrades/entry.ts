@@ -6,6 +6,7 @@ import { secrets } from 'base44:runtime';
 // on chain and its real ArbExecuted profit is booked. A fill the browser could not
 // confirm (receipt not back yet, tab closed) is recovered here instead of staying lost.
 const EVENT_SIG = ('0x' + keccak_256('ArbExecuted(address,uint256,uint256,uint8)')).toLowerCase();
+const USER_OP_EVENT = ('0x' + keccak_256('UserOperationEvent(bytes32,address,address,uint256,bool,uint256,uint256)')).toLowerCase();
 const USD_SCALE = 10n ** 12n;
 const CHUNK = 6;
 const ABANDON_AFTER_MS = 30 * 60 * 1000;
@@ -122,6 +123,23 @@ async function tokenInfo(url, asset) {
 // ArbExecuted(address indexed asset, uint256 amount, uint256 profit, uint8 provider):
 // profit is the second word of log data. The emitter must be the configured executor, so a
 // log from any other contract is never accepted, and the asset must be a real address.
+// The gas a sponsored operation really consumed, as the EntryPoint recorded it, rather than
+// the outer transaction's envelope. Falls back to the receipt for a plain transaction.
+function userOpGas(receipt) {
+  for (const log of receipt?.logs || []) {
+    if (String(log.topics?.[0] || '').toLowerCase() !== USER_OP_EVENT) continue;
+    const data = String(log.data || '').replace(/^0x/, '');
+    if (data.length < 256) continue;
+    return {
+      gasUsed: Number(BigInt('0x' + data.slice(192, 256))),
+      gasCostWei: BigInt('0x' + data.slice(128, 192)).toString(),
+    };
+  }
+  const gasUsed = receipt?.gasUsed ? parseInt(receipt.gasUsed, 16) : 0;
+  const price = receipt?.effectiveGasPrice ? BigInt(receipt.effectiveGasPrice) : 0n;
+  return { gasUsed, gasCostWei: (BigInt(gasUsed) * price).toString() };
+}
+
 function settledEvent(receipt, executor) {
   if (!executor) return null;
   const emitter = String(executor).toLowerCase();
@@ -172,12 +190,14 @@ async function finalizeTrade(base44, trade, cfg, now) {
   }
 
   const confirmed = receipt.status === '0x1';
-  const gasUsed = receipt.gasUsed ? parseInt(receipt.gasUsed, 16) : 0;
+  // The chain's own gas record: the UserOperationEvent when the operation was sponsored,
+  // the receipt itself otherwise. Never a computed or assumed figure.
+  const { gasUsed } = userOpGas(receipt);
   const blockNumber = receipt.blockNumber ? parseInt(receipt.blockNumber, 16) : 0;
 
   if (!confirmed) {
     await base44.asServiceRole.entities.ArbitrageTrade.update(trade.id, {
-      status: 'reverted', block_number: blockNumber, gas_used: gasUsed, gas_cost_usd: 0,
+      status: 'reverted', block_number: blockNumber, gas_used: gasUsed,
     });
     return { id: trade.id, outcome: 'reverted', tx: trade.tx_hash };
   }
@@ -190,7 +210,6 @@ async function finalizeTrade(base44, trade, cfg, now) {
       status: 'failed',
       block_number: blockNumber,
       gas_used: gasUsed,
-      gas_cost_usd: 0,
       error_message: `Transaction succeeded but emitted no ArbExecuted event from executor ${executor}; profit was not booked.`,
     });
     return { id: trade.id, outcome: 'unverified', tx: trade.tx_hash };
@@ -200,7 +219,6 @@ async function finalizeTrade(base44, trade, cfg, now) {
     status: 'success',
     block_number: blockNumber,
     gas_used: gasUsed,
-    gas_cost_usd: 0,
     error_message: '',
     actual_output: event.profit,
   };
