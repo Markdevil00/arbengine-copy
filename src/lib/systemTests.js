@@ -391,15 +391,16 @@ export function runSystemTests() {
     return `micro refuses ${refused.gasLimit.toLocaleString()} > ${micro.max_gas_limit.toLocaleString()}; balanced fits`;
   }));
 
-  results.push(t('A gas ceiling formats exactly and never trips on the app floor', () => {
+  results.push(t('Bundler gas estimates are applied exactly, with no floor or ceiling', () => {
     assert(gasCeilingError(2500000n, 1000000, "base") === null, "gasCeilingError returns null when uncapped");
-    const light = { callGasLimit: '0x0' };
-    applyGasEstimate(light, { callGasLimit: '0x30d40', verificationGasLimit: '0x2710', preVerificationGas: '0x5208' }, { max_gas_limit: 1000000, gas_multiplier: 1.15 }, true);
-    assert(BigInt(light.callGasLimit) >= 1000000n, `unexpected callGasLimit ${BigInt(light.callGasLimit)}`);
-    const heavy = { callGasLimit: '0x0' };
-    applyGasEstimate(heavy, { callGasLimit: '0xf4240' }, { max_gas_limit: 1000000, gas_multiplier: 1.15 }, true);
-    assert(BigInt(heavy.callGasLimit) === 2000000n, `expected MIN_GAS callGasLimit 2000000n, got ${BigInt(heavy.callGasLimit)}`);
-    return 'BigInt and numeric requirements format; the 2M floor yields to a 1M ceiling; a measured 1M still buffers to 1.15M';
+    const estimate = { callGasLimit: '0x30d40', verificationGasLimit: '0x2710', preVerificationGas: '0x5208' };
+    const light = {};
+    applyGasEstimate(light, estimate);
+    assert(BigInt(light.callGasLimit) === 200000n, `unexpected callGasLimit ${BigInt(light.callGasLimit)}`);
+    const heavy = {};
+    applyGasEstimate(heavy, { ...estimate, callGasLimit: '0xf4240' });
+    assert(BigInt(heavy.callGasLimit) === 1000000n, `a measured 1M must pass through, got ${BigInt(heavy.callGasLimit)}`);
+    return 'Bundler numbers are signed verbatim: no floor, no ceiling, no buffering';
   }));
 
   // ── Detection stays alive on small edges and cannot starve itself ─────────

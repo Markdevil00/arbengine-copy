@@ -5,8 +5,7 @@ import { CHAINS } from '@/lib/chainConfig';
 import { validateCdpUrl, requirePolicyConfirmation } from '@/lib/cdpPolicy';
 import { signHash, eip191Hash, addressFromPriv } from '@/lib/secp256k1';
 import { normalizeAccountCalls, encodeAccountCalls, verifyAccountCalls } from '@/lib/accountCalls';
-import { INITIAL_GAS, applyGasEstimate, applyFinalPaymasterData, verifyFinalGas } from '@/lib/userOpGas';
-import { congestionFromFees, dynamicGasMultiplier } from '@/lib/dynamicParams';
+import { applyGasEstimate, applyFinalPaymasterData, gasShortfall } from '@/lib/userOpGas';
 
 export const ENTRY_POINT = '0x5FF137D4b0FDCD49DcA30c7CF57E578a026d2789';
 export const ACCOUNT_FACTORY = '0x9406Cc6185a346906296840746125a0E44976454';
@@ -96,7 +95,7 @@ function encodeUserOpArgs(op) {
   }
   const head = [
     addrWord(op.sender), word(op.nonce), word(offsets.initCode), word(offsets.callData),
-    word(BigInt(op.callGasLimit)), word(BigInt(op.verificationGasLimit)), word(BigInt(op.preVerificationGas)),
+    word(BigInt(op.callGasLimit ?? 0)), word(BigInt(op.verificationGasLimit ?? 0)), word(BigInt(op.preVerificationGas ?? 0)),
     word(BigInt(op.maxFeePerGas)), word(BigInt(op.maxPriorityFeePerGas)), word(offsets.paymasterAndData), word(offsets.signature),
   ].join('');
   return '0x' + head + blobs.initCode + blobs.callData + blobs.paymasterAndData + blobs.signature;
@@ -115,7 +114,6 @@ export function buildUserOp({ sender, nonce, initCode, callData, fees, signature
     nonce: qty(nonce),
     initCode: initCode || '0x',
     callData,
-    ...INITIAL_GAS,
     maxFeePerGas: fees.maxFeePerGas,
     maxPriorityFeePerGas: fees.maxPriorityFeePerGas,
     paymasterAndData,
@@ -189,16 +187,14 @@ export async function prepareUserOperation({ config, chain = 'base', cdpUrl, rpc
   if (stub.maxPriorityFeePerGas) op.maxPriorityFeePerGas = qty(BigInt(stub.maxPriorityFeePerGas));
   await signCurrent();
   const estimated = await rpc(endpoint, 'eth_estimateUserOperationGas', [rpcOp(op), ENTRY_POINT], 45000);
-  const headroom = dynamicGasMultiplier(config, {
-    hops: Number(config?.max_hops) || 4, congestion: congestionFromFees(fees),
-  });
-  applyGasEstimate(op, estimated, { ...config, gas_multiplier: headroom }, deployed);
+  // Gas limits are the bundler's own numbers, applied as returned.
+  applyGasEstimate(op, estimated);
   // No application, paymaster, or trade gas ceiling is enforced.
   void enforceGasCeiling;
   await signCurrent();
   const final = await rpc(endpoint, 'pm_getPaymasterData', params(), 45000);
   applyFinalPaymasterData(op, final);
-  const opHash = await signCurrent();
+  let opHash = await signCurrent();
   verifyAccountCalls(op.callData, requested);
 
   const recoveryData = eip191Hash(opHash) + word(parseInt(op.signature.slice(-2), 16)) + op.signature.slice(2, 130);
@@ -207,7 +203,11 @@ export async function prepareUserOperation({ config, chain = 'base', cdpUrl, rpc
     throw new Error('UserOperation signature does not recover the system signer; operation blocked.');
   }
   const finalEstimate = await rpc(endpoint, 'eth_estimateUserOperationGas', [rpcOp(op), ENTRY_POINT], 45000);
-  verifyFinalGas(op, finalEstimate);
+  // If the final simulation needs more gas, the bundler's new numbers are signed as-is.
+  if (gasShortfall(op, finalEstimate).length) {
+    applyGasEstimate(op, finalEstimate);
+    opHash = await signCurrent();
+  }
   addLog?.('info', `Signed v0.6 batch verified (${requested.length} calls). Gas: call ${BigInt(op.callGasLimit)}, verification ${BigInt(op.verificationGasLimit)}, pre-verification ${BigInt(op.preVerificationGas)}.`);
   return { op, opHash, signature: op.signature, sender, accountDeployed: deployed, ...init, estimated, finalEstimate, chainId, calls: requested.map(call => ({ ...call, value: call.value.toString() })) };
 }

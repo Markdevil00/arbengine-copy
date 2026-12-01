@@ -1,7 +1,7 @@
 // Pure regression checks: fixture bytes never become market data or live operations.
 import { word, addrWord, strip, selector } from '@/lib/abi';
 import { encodeAccountCalls, decodeAccountCalls, verifyAccountCalls } from '@/lib/accountCalls';
-import { applyGasEstimate, applyFinalPaymasterData, INITIAL_GAS, MIN_GAS, DEPLOY_VERIFICATION_GAS } from '@/lib/userOpGas';
+import { applyGasEstimate, applyFinalPaymasterData } from '@/lib/userOpGas';
 import { encodeExecuteCall } from '@/lib/executorAbi';
 
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
@@ -42,20 +42,24 @@ export default function executionEncodingTests() {
       rejects(() => encodeAccountCalls([{ target: A, data: '0x', value: 1n }, { target: B, data: '0x' }]));
       return 'Wrong counts, trailing bytes, odd hex, invalid addresses and value-bearing batches blocked.';
     }],
-    ['Sponsored gas floors hold and no ceiling is imposed', () => {
-      const op = { ...INITIAL_GAS };
-      const low = { callGasLimit: '0x30d4', verificationGasLimit: '0x30d4', preVerificationGas: '0x30d4' };
-      applyGasEstimate(op, low, { gas_multiplier: 1 }, true);
-      for (const field of Object.keys(MIN_GAS)) assert(BigInt(op[field]) >= MIN_GAS[field], `${field} lost its minimum.`);
-      const deployment = { ...INITIAL_GAS };
-      applyGasEstimate(deployment, low, {}, false);
-      assert(BigInt(deployment.verificationGasLimit) === DEPLOY_VERIFICATION_GAS, 'Undeployed account lost verification headroom.');
-      applyGasEstimate(op, { callGasLimit: '0x30d4', verificationGasLimit: '0x1e8480', preVerificationGas: '0x30d4' }, { gas_multiplier: 1.15 }, true);
-      assert(BigInt(op.verificationGasLimit) > 2000000n, 'A high estimate must never be capped.');
-      return 'Call ≥2,000,000; verification ≥300,000 (500,000 for deployment); high estimates pass through.';
+    ['Bundler gas estimates are used exactly, with no floors or ceilings', () => {
+      const estimate = { callGasLimit: '0x30d40', verificationGasLimit: '0x2710', preVerificationGas: '0x5208' };
+      const op = {};
+      assert(!('callGasLimit' in op), 'The op must carry no gas allocation before the bundler answers.');
+      applyGasEstimate(op, estimate);
+      assert(BigInt(op.callGasLimit) === 200000n, `callGasLimit must equal the estimate, got ${BigInt(op.callGasLimit)}`);
+      assert(BigInt(op.verificationGasLimit) === 10000n, `verificationGasLimit must equal the estimate, got ${BigInt(op.verificationGasLimit)}`);
+      assert(BigInt(op.preVerificationGas) === 21000n, `preVerificationGas must equal the estimate, got ${BigInt(op.preVerificationGas)}`);
+      applyGasEstimate(op, { callGasLimit: '0xf4240', verificationGasLimit: '0x2710', preVerificationGas: '0x5208' });
+      assert(BigInt(op.callGasLimit) === 1000000n, 'A large estimate must never be capped.');
+      applyGasEstimate(op, { callGasLimit: '0x30d4', verificationGasLimit: '0x30d4', preVerificationGas: '0x30d4' });
+      assert(BigInt(op.callGasLimit) === 12500n, 'A small estimate must never be floored.');
+      rejects(() => applyGasEstimate({}, { callGasLimit: '0x1' }));
+      rejects(() => applyGasEstimate({}, { callGasLimit: '0x0', verificationGasLimit: '0x1', preVerificationGas: '0x1' }));
+      return 'Every field is the bundler value verbatim: never floored, never capped; missing or zero fields block.';
     }],
     ['v0.6 paymasterAndData is carried into the signed op', () => {
-      const op = { ...INITIAL_GAS };
+      const op = {};
       applyFinalPaymasterData(op, { paymasterAndData: PAYMASTER_BLOB });
       assert(op.paymasterAndData === PAYMASTER_BLOB, 'paymasterAndData must be the returned blob.');
       rejects(() => applyFinalPaymasterData(op, { paymasterAndData: '0x' }));
