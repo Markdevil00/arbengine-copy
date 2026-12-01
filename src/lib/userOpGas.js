@@ -24,14 +24,6 @@ export function applyGasEstimate(op, estimated) {
   }
 }
 
-// Fields the latest bundler estimate requires above what the signed op already carries.
-export function gasShortfall(op, estimated) {
-  return GAS_FIELDS.filter((field) => {
-    if (estimated?.[field] == null) return false;
-    return positive(estimated[field], field) > BigInt(op[field] ?? 0);
-  });
-}
-
 export function applyFinalPaymasterData(op, final) {
   const blob = String(final?.paymasterAndData || '');
   if (!/^0x(?:[\da-f]{2}){20,}$/i.test(blob) || /^0x0{40}/i.test(blob)) {

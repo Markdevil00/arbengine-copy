@@ -5,11 +5,12 @@ import { CHAINS } from './chainConfig';
 import { rpc, getTxReceipt, getNonce, estimateGas } from './rpcProvider';
 import { batchCall, addressAt } from './batchCall';
 import { encodeExecuteCall, PROVIDER_NUM } from './executorAbi';
-import { submitSponsoredCall, getSmartAccountAddress } from './paymaster';
+import { submitSponsoredCall, getSmartAccountAddress, ENTRY_POINT } from './paymaster';
 import { cdpEndpoint, isWalletAddress, requirePolicyConfirmation } from '@/lib/cdpPolicy';
 import { chainMode } from '@/lib/chainExecution';
 import { sendAndWait } from '@/lib/tx';
-import { estimateGasForRoute } from '@/lib/gas';
+import { estimateGasForRoute, recordMeasuredGas } from '@/lib/gas';
+import { readUserOperationEvent } from '@/lib/userOpReceipt';
 import { congestionFromFees, dynamicGasLimit } from '@/lib/dynamicParams';
 
 const OPERATOR = selector('operator()');
@@ -81,8 +82,11 @@ export async function executeTrade({ candidate, config, signer, addLog }) {
   if (direct) {
     const fees = await feeData(rpcUrl);
     const congestion = congestionFromFees(fees);
+    // The chain's own estimate first, otherwise the last gas the chain actually used for
+    // this route shape. Nothing is guessed.
     const gas = await estimateGas(rpcUrl, { from: signer.address, to: executor, data: callData })
       || estimateGasForRoute(candidate.steps, candidate.provider, { chain: candidate.chain });
+    if (!gas) throw new Error(`Gas for this route has not been measured on ${candidate.chain} yet; nothing was sent.`);
     const { gasLimit } = dynamicGasLimit(gas, config, {
       hops: candidate.steps.length, congestion, latencyMs: candidate.confirmationLagMs ?? 0,
     });
@@ -108,7 +112,15 @@ export async function executeTrade({ candidate, config, signer, addLog }) {
   addLog?.('success', `Trade sent: ${txHash}`);
   const receipt = await getTxReceipt(rpcUrl, txHash);
   const success = !!receipt && receipt.status === '0x1';
-  const gasUsed = receipt?.gasUsed ? parseInt(receipt.gasUsed, 16) : 0;
+  // The chain's own numbers: a sponsored operation reports its gas through the
+  // UserOperationEvent, a direct transaction through the receipt itself.
+  const opEvent = direct ? null : readUserOperationEvent(receipt, ENTRY_POINT);
+  const gasUsed = opEvent?.actualGasUsed || (receipt?.gasUsed ? parseInt(receipt.gasUsed, 16) : 0);
+  const gasCostWei = opEvent?.actualGasCostWei
+    ?? (receipt?.gasUsed && receipt?.effectiveGasPrice
+      ? (BigInt(receipt.gasUsed) * BigInt(receipt.effectiveGasPrice)).toString()
+      : '0');
+  recordMeasuredGas(candidate.chain, candidate.provider, candidate.steps.length, gasUsed);
   const blockNumber = receipt?.blockNumber ? parseInt(receipt.blockNumber, 16) : 0;
   const settledProfit = success ? readSettledProfit(receipt, executor, candidate.startToken.address, providerNum) : null;
   if (success && settledProfit == null) {
@@ -119,5 +131,5 @@ export async function executeTrade({ candidate, config, signer, addLog }) {
     err.settlementUnverified = true;
     throw err;
   }
-  return { txHash, success, gasUsed, blockNumber, settledProfit, sponsored: !direct, mode };
+  return { txHash, success, gasUsed, gasCostWei, blockNumber, settledProfit, sponsored: !direct, mode };
 }

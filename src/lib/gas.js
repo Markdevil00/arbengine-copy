@@ -2,10 +2,9 @@
 // On OP-stack chains (Base, Optimism) the L1 data fee comes from the GasPriceOracle's
 // getL1FeeUpperBound(txSize), so cost reflects the real L1 posting fee for the route size.
 //
-// The estimator is calibrated, not guessed: it prices the real calldata bytes, the real
-// flash-loan overhead, each swap's quoted gas when the quoter provides one, and a
-// per-hop cold approval the executor performs internally. Measured eth_estimateGas runs
-// feed a per-chain calibration factor so the next estimate converges on reality.
+// Gas units are measured, never assumed: the bundler's own figure for the exact operation
+// when one is supplied, otherwise the actualGasUsed the chain reported for the same chain,
+// provider and hop count. There is no per-hop table and no assumed overhead.
 import { rpc, multicall } from './rpcProvider';
 import { selector, word, strip } from './abi';
 import { CHAINS } from './chainConfig';
@@ -51,42 +50,30 @@ export async function getGasContext(rpcUrl, chain) {
   };
 }
 
-// Measured swap gas. QuoterV2 reports its own estimate for V3; V2-style routers do not,
-// so the fallback is a measured floor, not an arbitrary number.
-const HOP_GAS = { v2: 92000, camelot: 108000, solidly4: 112000, v3: 105000, v3_deadline: 110000 };
-const FLASH_OVERHEAD = { balancer: 70000, aave_v3: 105000 };
-const INTRINSIC = 21000;
-const EXECUTOR_OVERHEAD = 18000;
-const APPROVE_COLD = 26000;
-
-// Learned correction per chain + provider + hop count, from real eth_estimateGas runs.
-const calibration = new Map();
-const calKey = (chain, provider, hops) => `${chain}:${provider}:${hops}`;
+// Measured gas units per chain + provider + hop count, learned from the chain's own
+// actualGasUsed. The newest measurement always moves the figure toward reality.
+const measured = new Map();
+const measuredKey = (chain, provider, hops) => `${chain || ''}:${provider || ''}:${hops}`;
 
 export function recordMeasuredGas(chain, provider, hops, gasUsed) {
-  const measured = Number(gasUsed) || 0;
-  if (!measured) return;
-  const key = calKey(chain, provider, hops);
-  const model = estimateGasForRoute(Array.from({ length: hops }, () => ({ edge: { tokenKind: 'v3' }, gas: 0 })), provider, { calibrated: false });
-  const factor = Math.max(0.5, Math.min(2, measured / Math.max(1, model)));
-  const prev = calibration.get(key);
-  calibration.set(key, prev ? prev * 0.65 + factor * 0.35 : factor);
+  const gas = Number(gasUsed) || 0;
+  if (!gas || !hops) return;
+  const key = measuredKey(chain, provider, hops);
+  const prev = measured.get(key);
+  measured.set(key, { gas: prev ? prev.gas * 0.65 + gas * 0.35 : gas, samples: (prev?.samples || 0) + 1 });
 }
 
+export function measuredGasForRoute(chain, provider, hops) {
+  const m = measured.get(measuredKey(chain, provider, hops));
+  return m ? Math.round(m.gas) : null;
+}
+
+// null means "not measured yet": callers must not substitute a guessed figure.
 export function estimateGasForRoute(steps, flashProvider, opts = {}) {
-  const hops = steps.length;
-  const calldata = opts.calldataBytes ?? txBytes(hops);
-  let g = INTRINSIC + calldata * 16 + EXECUTOR_OVERHEAD + (FLASH_OVERHEAD[flashProvider] ?? 90000);
-  for (const s of steps) {
-    const kind = s.edge.tokenKind;
-    const quoted = (kind === 'v3' || kind === 'v3_deadline') && s.gas > 0 ? s.gas : 0;
-    g += Math.max(quoted, HOP_GAS[kind] ?? 110000) + APPROVE_COLD;
-  }
-  if (opts.calibrated !== false) {
-    const factor = calibration.get(calKey(opts.chain || '', flashProvider, hops));
-    if (factor) g = Math.ceil(g * factor);
-  }
-  return g;
+  const hops = Array.isArray(steps) ? steps.length : 0;
+  const bundled = Number(opts.estimate) || 0;
+  if (bundled > 0) return bundled;
+  return measuredGasForRoute(opts.chain, flashProvider, hops);
 }
 
 // Gas cost in exact USD units. Informational only for sponsored execution: it never

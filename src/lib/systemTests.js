@@ -5,7 +5,7 @@ import { sanitizeConfig, computeCostModel } from './configLimits';
 import { netEconomics, classify } from './simulate';
 import { reduceObservation } from './settlementPlane';
 import { enumerateCycles, circulation } from './graph';
-import { estimateGasForRoute, txBytes } from './gas';
+import { estimateGasForRoute, recordMeasuredGas, txBytes } from './gas';
 import { hasSponsor, cdpUrlFor, cdpProjectId, CDP_ENTITY_ID_LIVE } from './freeTier';
 import executionEncodingTests from '@/lib/executionEncodingTests';
 import { auditMicroProfit } from './microProfit';
@@ -180,14 +180,19 @@ export function runSystemTests() {
     return 'open chain yields 0 loops';
   }));
 
-  // ── Gas units still exist for tx building ────────────────────────────────
-  results.push(t('Gas model grows with hops and calldata', () => {
+  // ── Gas units come from the chain, never from a table ────────────────────
+  results.push(t('Gas units follow measured actuals, never a hardcoded table', () => {
     const step = { edge: { tokenKind: 'v2' }, gas: 0 };
-    const g2 = estimateGasForRoute([step, step], 'balancer');
-    const g4 = estimateGasForRoute([step, step, step, step], 'balancer');
-    assert(g4 > g2, `4 hops (${g4}) must cost more gas than 2 (${g2})`);
+    assert(estimateGasForRoute([step, step], 'balancer', { chain: 'base' }) === null, 'an unmeasured route must not invent a gas figure');
+    recordMeasuredGas('base', 'balancer', 2, 400000);
+    recordMeasuredGas('base', 'balancer', 4, 636057);
+    assert(estimateGasForRoute([step, step], 'balancer', { chain: 'base' }) === 400000, 'the measured 2-hop gas must be used');
+    assert(estimateGasForRoute([step, step, step, step], 'balancer', { chain: 'base' }) === 636057, 'the measured 4-hop gas must be used');
+    recordMeasuredGas('base', 'balancer', 2, 500000);
+    assert(estimateGasForRoute([step, step], 'balancer', { chain: 'base' }) === 435000, 'the newest measurement must move the figure');
+    assert(estimateGasForRoute([step, step], 'balancer', { chain: 'base', estimate: 700000 }) === 700000, 'the bundler figure must win when supplied');
     assert(txBytes(4) > txBytes(2), 'tx size must grow with hops');
-    return `2 hops ${g2.toLocaleString()} → 4 hops ${g4.toLocaleString()}`;
+    return 'Unmeasured routes report no gas; measured actuals and bundler figures are the only sources';
   }));
 
   // ── Sub-cent capture audit ───────────────────────────────────────────────

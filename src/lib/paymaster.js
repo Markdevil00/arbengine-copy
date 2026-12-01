@@ -5,7 +5,7 @@ import { CHAINS } from '@/lib/chainConfig';
 import { validateCdpUrl, requirePolicyConfirmation } from '@/lib/cdpPolicy';
 import { signHash, eip191Hash, addressFromPriv } from '@/lib/secp256k1';
 import { normalizeAccountCalls, encodeAccountCalls, verifyAccountCalls } from '@/lib/accountCalls';
-import { applyGasEstimate, applyFinalPaymasterData, gasShortfall } from '@/lib/userOpGas';
+import { GAS_FIELDS, applyGasEstimate, applyFinalPaymasterData } from '@/lib/userOpGas';
 
 export const ENTRY_POINT = '0x5FF137D4b0FDCD49DcA30c7CF57E578a026d2789';
 export const ACCOUNT_FACTORY = '0x9406Cc6185a346906296840746125a0E44976454';
@@ -203,8 +203,10 @@ export async function prepareUserOperation({ config, chain = 'base', cdpUrl, rpc
     throw new Error('UserOperation signature does not recover the system signer; operation blocked.');
   }
   const finalEstimate = await rpc(endpoint, 'eth_estimateUserOperationGas', [rpcOp(op), ENTRY_POINT], 45000);
-  // If the final simulation needs more gas, the bundler's new numbers are signed as-is.
-  if (gasShortfall(op, finalEstimate).length) {
+  // The signed operation carries the bundler's latest numbers, so the limits inside the
+  // UserOperation never drift from the estimate the bundler just measured.
+  const drifted = GAS_FIELDS.some(f => finalEstimate?.[f] != null && BigInt(finalEstimate[f]) !== BigInt(op[f] ?? 0));
+  if (drifted) {
     applyGasEstimate(op, finalEstimate);
     opHash = await signCurrent();
   }

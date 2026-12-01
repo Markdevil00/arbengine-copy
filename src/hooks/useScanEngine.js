@@ -13,7 +13,7 @@ import { planCycle, learn, dynamicDelay, getOptimizerState, optimizeCandidates, 
 import { logOpp } from '@/lib/oppLogger';
 import { executesOnChain, executionBlockers } from '@/lib/chainExecution';
 import { rankCandidates, recordSettlement, routeKey } from '@/lib/settlement';
-import { baseToUsd, unitsToNumber, formatUsd } from '@/lib/precise';
+import { baseToUsd, unitsToNumber, formatUsd, usdUnits } from '@/lib/precise';
 import { recordRouteFailure, clearRouteCooldown, isOnChainFailure } from '@/lib/routeCooldown';
 
 export function useScanEngine({ config, signer, addLog, onTrade }) {
@@ -144,11 +144,14 @@ export function useScanEngine({ config, signer, addLog, onTrade }) {
       else if (res.txHash) recordRouteFailure(opp.chain, opp.route, 'reverted on chain');
       const priceUnits = BigInt(opp.startPriceUnits || 0);
       const profitUnits = res.success ? baseToUsd(BigInt(res.settledProfit || 0), opp.startToken.decimals, priceUnits) : 0n;
-      const netUnits = profitUnits;
+      // The gas the chain actually charged for this operation, converted at the trade's own
+      // native price: the booked net is the real net, not the gas-free gross.
+      const gasCostUnits = (BigInt(res.gasCostWei || 0) * usdUnits(opp.nativeUsd || 0)) / 10n ** 18n;
+      const netUnits = profitUnits - gasCostUnits;
       await base44.entities.ArbitrageTrade.update(trade.id, {
         status: res.success ? 'success' : (res.txHash ? 'executing' : 'reverted'), tx_hash: res.txHash, block_number: res.blockNumber,
         gas_used: res.gasUsed, actual_output: res.settledProfit,
-        gas_cost_usd: 0, submission_mode: res.mode || 'cdp_paymaster',
+        gas_cost_usd: unitsToNumber(gasCostUnits), submission_mode: res.mode || 'cdp_paymaster',
         profit_usd: unitsToNumber(profitUnits), net_profit_usd: unitsToNumber(netUnits),
         profit_usd_exact: formatUsd(profitUnits, 12), net_profit_usd_exact: formatUsd(netUnits, 12),
       });
