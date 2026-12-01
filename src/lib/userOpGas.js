@@ -1,7 +1,8 @@
-// ERC-4337 v0.6 gas fields returned by eth_estimateUserOperationGas.
+cat << 'EOF' > src/lib/erc4337Gas.js
 import { qty, requireUint } from '@/lib/abi';
 
 export const GAS_FIELDS = ['callGasLimit', 'verificationGasLimit', 'preVerificationGas'];
+export const WEI_PER_ETH = 10n ** 18n;
 
 const positive = (value, field) => {
   const n = requireUint(value, 256, field);
@@ -9,8 +10,6 @@ const positive = (value, field) => {
   return n;
 };
 
-// Keep the signed operation's gas fields exactly equal to the latest bundler result.
-// A missing field is not replaced with a guessed limit: the estimate is unusable.
 export function applyGasEstimate(op, estimated) {
   if (!estimated || typeof estimated !== 'object') {
     throw new Error('Bundler returned no UserOperation gas estimate; operation blocked.');
@@ -48,3 +47,39 @@ export function verifyFinalGas(op, estimated) {
     }
   }
 }
+
+export function computeActualGasCostWei(actualGasUsed, actualGasCost) {
+  const used = requireUint(actualGasUsed, 256, 'actualGasUsed');
+  const costWei = requireUint(actualGasCost, 256, 'actualGasCost');
+  if (used === 0n) throw new Error('UserOperationEvent reported zero actualGasUsed.');
+  return costWei;
+}
+
+export function weiToScaledUnits(weiAmount, decimals = 18) {
+  const wei = requireUint(weiAmount, 256, 'weiAmount');
+  const dec = Number(decimals);
+  if (!Number.isInteger(dec) || dec < 0 || dec > 36) {
+    throw new Error('Invalid token decimals for unit scaling.');
+  }
+  const scale = 10n ** BigInt(dec);
+  const whole = (wei * scale) / WEI_PER_ETH;
+  return Number(whole) / Number(scale);
+}
+
+export function settleUserOpProfit({ grossRevenueUnits, realizedFeeUnits = 0, actualGasCostWei, gasAssetDecimals = 18 }) {
+  if (typeof grossRevenueUnits !== 'number' || !Number.isFinite(grossRevenueUnits)) {
+    throw new Error('grossRevenueUnits must be a finite number in settlement units.');
+  }
+  if (typeof realizedFeeUnits !== 'number' || !Number.isFinite(realizedFeeUnits)) {
+    throw new Error('realizedFeeUnits must be a finite number in settlement units.');
+  }
+  const actualGasCostUnits = weiToScaledUnits(actualGasCostWei, gasAssetDecimals);
+  const netProfitUnits = grossRevenueUnits - actualGasCostUnits - realizedFeeUnits;
+  return {
+    grossRevenueUnits,
+    actualGasCostUnits,
+    realizedFeeUnits,
+    netProfitUnits,
+  };
+}
+EOF
