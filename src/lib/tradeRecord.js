@@ -24,14 +24,15 @@ export function tradeRecordPayload(route, walletAddress) {
   };
 }
 
-// Exact settled profit from the route's own event. No gas fee is netted from it: sponsored gas is
-// paid by the paymaster, so the settled profit is the net and no fee is charged against it.
+// Net is the exact settled on-chain profit. Sponsored gas is paid by the sponsor and
+// must not be subtracted from the route's result or persisted bottom line.
 export async function bookTrade({ tradeId, route, result }) {
   const priceUnits = BigInt(route.startPriceUnits || 0);
   const profitUnits = result.success
     ? baseToUsd(BigInt(result.settledProfit || 0), route.startToken.decimals, priceUnits)
     : 0n;
   const netUnits = profitUnits;
+  const netUsdExact = formatUsd(netUnits, 12);
   const patch = {
     status: result.success ? 'success' : (result.txHash ? 'executing' : 'reverted'),
     tx_hash: result.txHash,
@@ -42,9 +43,9 @@ export async function bookTrade({ tradeId, route, result }) {
     submission_mode: result.mode || 'cdp_paymaster',
     profit_usd: unitsToNumber(profitUnits),
     net_profit_usd: unitsToNumber(netUnits),
-    profit_usd_exact: formatUsd(profitUnits, 12),
-    net_profit_usd_exact: formatUsd(netUnits, 12),
+    profit_usd_exact: netUsdExact,
+    net_profit_usd_exact: netUsdExact,
   };
   if (tradeId) await base44.entities.ArbitrageTrade.update(tradeId, patch);
-  return { netUnits, patch };
+  return { netUnits, netUsdUnits: netUnits.toString(), netUsdExact, patch };
 }
