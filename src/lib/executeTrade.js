@@ -11,7 +11,6 @@ import { chainMode } from '@/lib/chainExecution';
 import { sendAndWait } from '@/lib/tx';
 import { estimateGasForRoute, recordMeasuredGas } from '@/lib/gas';
 import { readUserOperationEvent } from '@/lib/userOpReceipt';
-import { congestionFromFees, dynamicGasLimit } from '@/lib/dynamicParams';
 
 const OPERATOR = selector('operator()');
 const OWNER = selector('owner()');
@@ -83,15 +82,12 @@ export async function executeTrade({ candidate, config, signer, addLog }) {
   let txHash;
   if (direct) {
     const fees = await feeData(rpcUrl);
-    const congestion = congestionFromFees(fees);
     // The chain's own estimate first, otherwise the last gas the chain actually used for
-    // this route shape. Nothing is guessed.
+    // this route shape. Nothing is guessed and nothing is added on top.
     const gas = await estimateGas(rpcUrl, { from: signer.address, to: executor, data: callData })
       || estimateGasForRoute(candidate.steps, candidate.provider, { chain: candidate.chain });
     if (!gas) throw new Error(`Gas for this route has not been measured on ${candidate.chain} yet; nothing was sent.`);
-    const { gasLimit } = dynamicGasLimit(gas, config, {
-      hops: candidate.steps.length, congestion, latencyMs: candidate.confirmationLagMs ?? 0,
-    });
+    const gasLimit = gas;
     const nonce = await getNonce(rpcUrl, signer.address);
     const sent = await sendAndWait(rpcUrl, signer.priv, {
       nonce, maxPriorityFeePerGas: fees.maxPriorityFeePerGas, maxFeePerGas: fees.maxFeePerGas,

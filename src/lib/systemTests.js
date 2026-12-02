@@ -331,19 +331,16 @@ export function runSystemTests() {
     return `${calm} bps calm → ${busy} bps busy, ceiling 30`;
   }));
 
-  results.push(t('Gas headroom adapts to fees and latency inside the ceiling', () => {
+  results.push(t('Gas is never padded above the measured figure', () => {
     const cfg = { gas_multiplier: 1.15, dynamic_params: true };
     const calm = dynamicGasMultiplier(cfg, { hops: 4, congestion: 0.1, latencyMs: 400 });
     const busy = dynamicGasMultiplier(cfg, { hops: 4, congestion: 1, latencyMs: 6000 });
-    assert(calm >= 1 && calm < busy, `calm ${calm} vs busy ${busy}`);
-    assert(busy <= 1.15, `busy ${busy} must respect the ceiling`);
-    assert(dynamicGasMultiplier(cfg, { hops: 4, congestion: 1, latencyMs: 9000 }) <= 1.15, 'latency cannot push past the ceiling');
-    assert(dynamicGasMultiplier({ ...cfg, dynamic_params: false }, { congestion: 0.1 }) === 1.15, 'off means the configured value');
-    const wide = dynamicGasMultiplier({ gas_multiplier: 2 }, { hops: 4, congestion: 1, latencyMs: 9000 });
-    assert(wide > 1.15, `a wider ceiling must be usable, got ${wide}`);
+    assert(calm === 1 && busy === 1, `no multiplier may inflate gas: calm ${calm}, busy ${busy}`);
+    assert(dynamicGasMultiplier({ gas_multiplier: 2 }, { hops: 4, congestion: 1, latencyMs: 9000 }) === 1, 'a wider ceiling changes nothing');
+    assert(dynamicGasMultiplier({ ...cfg, dynamic_params: false }, { congestion: 0.1 }) === 1, 'turning dynamics off adds nothing either');
     const limit = dynamicGasLimit(1000000, cfg, { hops: 4, congestion: 0.1 });
-    assert(limit.gasLimit >= 1000000 && limit.multiplier === calm, 'the limit is the estimate times the dynamic multiplier');
-    return `${calm.toFixed(2)}× calm → ${busy.toFixed(2)}× busy (ceiling 1.15×)`;
+    assert(limit.gasLimit === 1000000 && limit.multiplier === 1, `the limit is the measured estimate, untouched, got ${limit.gasLimit}`);
+    return '1.00× at every congestion, latency and ceiling; the measured estimate is sent as-is';
   }));
 
   results.push(t('Congestion reads the fee market, not a constant', () => {
@@ -396,7 +393,7 @@ export function runSystemTests() {
     return `micro refuses ${refused.gasLimit.toLocaleString()} > ${micro.max_gas_limit.toLocaleString()}; balanced fits`;
   }));
 
-  results.push(t('Bundler gas estimates are applied exactly, plus the configured headroom', () => {
+  results.push(t('Bundler gas estimates are signed exactly as measured, with no padding', () => {
     assert(gasCeilingError(2500000n, 1000000, "base") === null, "gasCeilingError returns null when uncapped");
     const estimate = { callGasLimit: '0x30d40', verificationGasLimit: '0x2710', preVerificationGas: '0x5208' };
     const light = {};
@@ -406,10 +403,11 @@ export function runSystemTests() {
     applyGasEstimate(heavy, { ...estimate, callGasLimit: '0xf4240' });
     assert(BigInt(heavy.callGasLimit) === 1000000n, `a measured 1M must pass through, got ${BigInt(heavy.callGasLimit)}`);
     const buffered = {};
-    applyGasEstimate(buffered, estimate, 11500);
-    assert(BigInt(buffered.callGasLimit) === 230000n, `configured headroom must scale execution gas, got ${BigInt(buffered.callGasLimit)}`);
+    applyGasEstimate(buffered, estimate, 30000);
+    assert(BigInt(buffered.callGasLimit) === 200000n, `no headroom may inflate call gas, got ${BigInt(buffered.callGasLimit)}`);
+    assert(BigInt(buffered.verificationGasLimit) === 10000n, 'verification gas is never inflated either');
     assert(BigInt(buffered.preVerificationGas) === 21000n, 'preVerificationGas is billed as declared and is never inflated');
-    return 'Bundler numbers are signed as measured, scaled only by the operator ceiling: no floor, no cap';
+    return 'Bundler numbers are signed as measured: no headroom, no floor, no cap';
   }));
 
   // ── Detection stays alive on small edges and cannot starve itself ─────────
