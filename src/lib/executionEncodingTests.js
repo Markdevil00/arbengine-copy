@@ -7,7 +7,8 @@ import { encodeExecuteCall } from '@/lib/executorAbi';
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
 const rejects = fn => { let rejected = false; try { fn(); } catch { rejected = true; } assert(rejected, 'Malformed execution was not rejected.'); };
 const A = '0x' + '11'.repeat(20), B = '0x' + '22'.repeat(20);
-const PAYMASTER_BLOB = A + '0'.repeat(24) + 'abcd';
+const PAYMASTER_BLOB = A + word(50000) + word(40000) + 'abcd';
+const BARE_PAYMASTER_BLOB = A + 'abcd';
 
 export default function executionEncodingTests() {
   return [
@@ -42,7 +43,7 @@ export default function executionEncodingTests() {
       rejects(() => encodeAccountCalls([{ target: A, data: '0x', value: 1n }, { target: B, data: '0x' }]));
       return 'Wrong counts, trailing bytes, odd hex, invalid addresses and value-bearing batches blocked.';
     }],
-    ['Bundler gas estimates are used exactly, with no floors or ceilings', () => {
+    ['Bundler gas estimates carry only the configured headroom', () => {
       const estimate = { callGasLimit: '0x30d40', verificationGasLimit: '0x2710', preVerificationGas: '0x5208' };
       const op = {};
       assert(!('callGasLimit' in op), 'The op must carry no gas allocation before the bundler answers.');
@@ -50,25 +51,35 @@ export default function executionEncodingTests() {
       assert(BigInt(op.callGasLimit) === 200000n, `callGasLimit must equal the estimate, got ${BigInt(op.callGasLimit)}`);
       assert(BigInt(op.verificationGasLimit) === 10000n, `verificationGasLimit must equal the estimate, got ${BigInt(op.verificationGasLimit)}`);
       assert(BigInt(op.preVerificationGas) === 21000n, `preVerificationGas must equal the estimate, got ${BigInt(op.preVerificationGas)}`);
-      applyGasEstimate(op, { callGasLimit: '0xf4240', verificationGasLimit: '0x2710', preVerificationGas: '0x5208' });
+      applyGasEstimate(op, estimate, 11500);
+      assert(BigInt(op.callGasLimit) === 230000n, `callGasLimit must carry the configured 15% headroom, got ${BigInt(op.callGasLimit)}`);
+      assert(BigInt(op.verificationGasLimit) === 11500n, `verificationGasLimit must carry the same headroom, got ${BigInt(op.verificationGasLimit)}`);
+      assert(BigInt(op.preVerificationGas) === 21000n, 'preVerificationGas is billed as declared and is never inflated.');
+      applyGasEstimate(op, { callGasLimit: '0xf4240', verificationGasLimit: '0x2710', preVerificationGas: '0x5208' }, 10000);
       assert(BigInt(op.callGasLimit) === 1000000n, 'A large estimate must never be capped.');
-      applyGasEstimate(op, { callGasLimit: '0x30d4', verificationGasLimit: '0x30d4', preVerificationGas: '0x30d4' });
-      assert(BigInt(op.callGasLimit) === 12500n, 'A small estimate must never be floored.');
+      applyGasEstimate(op, { callGasLimit: '0x30d4', verificationGasLimit: '0x30d4', preVerificationGas: '0x30d4' }, 30000);
+      assert(BigInt(op.callGasLimit) === 37500n, 'Headroom is clamped to the configured three-times ceiling, never beyond it.');
       rejects(() => applyGasEstimate({}, { callGasLimit: '0x1' }));
       rejects(() => applyGasEstimate({}, { callGasLimit: '0x0', verificationGasLimit: '0x1', preVerificationGas: '0x1' }));
-      return 'Every field is the bundler value verbatim: never floored, never capped; missing or zero fields block.';
+      return 'Bundler estimate plus the configured headroom on call and verification gas; preVerificationGas verbatim; missing or zero fields block.';
     }],
-    ['v0.6 paymasterAndData is carried into the signed op', () => {
+    ['v0.6 paymasterAndData is packed and validated before signing', () => {
       const op = {};
       applyFinalPaymasterData(op, { paymasterAndData: PAYMASTER_BLOB });
-      assert(op.paymasterAndData === PAYMASTER_BLOB, 'paymasterAndData must be the returned blob.');
+      assert(op.paymasterAndData === PAYMASTER_BLOB, 'A blob already carrying the v0.6 header must be carried byte for byte.');
+      applyFinalPaymasterData(op, { paymasterAndData: BARE_PAYMASTER_BLOB }, { verification: '0x5208', postOp: '0x2710' });
+      assert(op.paymasterAndData === A + word(21000) + word(10000) + 'abcd', `Bare blob must be packed address ‖ verification ‖ postOp ‖ data, got ${op.paymasterAndData}`);
+      rejects(() => applyFinalPaymasterData(op, { paymasterAndData: BARE_PAYMASTER_BLOB }));
+      rejects(() => applyFinalPaymasterData(op, { paymasterAndData: BARE_PAYMASTER_BLOB }, { verification: '0x5208' }));
       applyFinalPaymasterData(op, { paymasterAndData: PAYMASTER_BLOB, callGasLimit: '0x5208' });
       assert(BigInt(op.callGasLimit) === 21000n, `paymaster callGasLimit carried verbatim, got ${BigInt(op.callGasLimit)}`);
+      rejects(() => applyFinalPaymasterData(op, { paymasterAndData: A + word(0) + word(40000) }));
+      rejects(() => applyFinalPaymasterData(op, { paymasterAndData: A + word(50000) + word(0) }));
       rejects(() => applyFinalPaymasterData(op, { paymasterAndData: PAYMASTER_BLOB, callGasLimit: '0x0' }));
       rejects(() => applyFinalPaymasterData(op, { paymasterAndData: '0x' }));
       rejects(() => applyFinalPaymasterData(op, { paymasterAndData: '0x' + '0'.repeat(40) }));
       rejects(() => applyFinalPaymasterData(op, {}));
-      return 'Address ‖ validUntil ‖ validAfter ‖ data accepted; empty and zero paymasters rejected.';
+      return 'Address ‖ verification ‖ postOp ‖ data accepted byte for byte; bare blobs packed; zero address or zero limits blocked.';
     }],
     ['Executor route encodes the deployed Step[] interface', () => {
       const steps = [

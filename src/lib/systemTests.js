@@ -396,7 +396,7 @@ export function runSystemTests() {
     return `micro refuses ${refused.gasLimit.toLocaleString()} > ${micro.max_gas_limit.toLocaleString()}; balanced fits`;
   }));
 
-  results.push(t('Bundler gas estimates are applied exactly, with no floor or ceiling', () => {
+  results.push(t('Bundler gas estimates are applied exactly, plus the configured headroom', () => {
     assert(gasCeilingError(2500000n, 1000000, "base") === null, "gasCeilingError returns null when uncapped");
     const estimate = { callGasLimit: '0x30d40', verificationGasLimit: '0x2710', preVerificationGas: '0x5208' };
     const light = {};
@@ -405,7 +405,11 @@ export function runSystemTests() {
     const heavy = {};
     applyGasEstimate(heavy, { ...estimate, callGasLimit: '0xf4240' });
     assert(BigInt(heavy.callGasLimit) === 1000000n, `a measured 1M must pass through, got ${BigInt(heavy.callGasLimit)}`);
-    return 'Bundler numbers are signed verbatim: no floor, no ceiling, no buffering';
+    const buffered = {};
+    applyGasEstimate(buffered, estimate, 11500);
+    assert(BigInt(buffered.callGasLimit) === 230000n, `configured headroom must scale execution gas, got ${BigInt(buffered.callGasLimit)}`);
+    assert(BigInt(buffered.preVerificationGas) === 21000n, 'preVerificationGas is billed as declared and is never inflated');
+    return 'Bundler numbers are signed as measured, scaled only by the operator ceiling: no floor, no cap';
   }));
 
   // ── Detection stays alive on small edges and cannot starve itself ─────────
