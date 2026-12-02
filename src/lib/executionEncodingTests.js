@@ -43,7 +43,7 @@ export default function executionEncodingTests() {
       rejects(() => encodeAccountCalls([{ target: A, data: '0x', value: 1n }, { target: B, data: '0x' }]));
       return 'Wrong counts, trailing bytes, odd hex, invalid addresses and value-bearing batches blocked.';
     }],
-    ['Bundler gas estimates carry only the configured headroom', () => {
+    ['Bundler gas estimates are carried verbatim, with no padding', () => {
       const estimate = { callGasLimit: '0x30d40', verificationGasLimit: '0x2710', preVerificationGas: '0x5208' };
       const op = {};
       assert(!('callGasLimit' in op), 'The op must carry no gas allocation before the bundler answers.');
@@ -51,17 +51,15 @@ export default function executionEncodingTests() {
       assert(BigInt(op.callGasLimit) === 200000n, `callGasLimit must equal the estimate, got ${BigInt(op.callGasLimit)}`);
       assert(BigInt(op.verificationGasLimit) === 10000n, `verificationGasLimit must equal the estimate, got ${BigInt(op.verificationGasLimit)}`);
       assert(BigInt(op.preVerificationGas) === 21000n, `preVerificationGas must equal the estimate, got ${BigInt(op.preVerificationGas)}`);
-      applyGasEstimate(op, estimate, 11500);
-      assert(BigInt(op.callGasLimit) === 230000n, `callGasLimit must carry the configured 15% headroom, got ${BigInt(op.callGasLimit)}`);
-      assert(BigInt(op.verificationGasLimit) === 11500n, `verificationGasLimit must carry the same headroom, got ${BigInt(op.verificationGasLimit)}`);
+      applyGasEstimate(op, estimate, 30000);
+      assert(BigInt(op.callGasLimit) === 200000n, `no headroom may inflate call gas, got ${BigInt(op.callGasLimit)}`);
+      assert(BigInt(op.verificationGasLimit) === 10000n, `no headroom may inflate verification gas, got ${BigInt(op.verificationGasLimit)}`);
       assert(BigInt(op.preVerificationGas) === 21000n, 'preVerificationGas is billed as declared and is never inflated.');
-      applyGasEstimate(op, { callGasLimit: '0xf4240', verificationGasLimit: '0x2710', preVerificationGas: '0x5208' }, 10000);
-      assert(BigInt(op.callGasLimit) === 1000000n, 'A large estimate must never be capped.');
-      applyGasEstimate(op, { callGasLimit: '0x30d4', verificationGasLimit: '0x30d4', preVerificationGas: '0x30d4' }, 30000);
-      assert(BigInt(op.callGasLimit) === 37500n, 'Headroom is clamped to the configured three-times ceiling, never beyond it.');
+      applyGasEstimate(op, { callGasLimit: '0xf4240', verificationGasLimit: '0x2710', preVerificationGas: '0x5208' });
+      assert(BigInt(op.callGasLimit) === 1000000n, 'A large estimate must pass through uncapped and unscaled.');
       rejects(() => applyGasEstimate({}, { callGasLimit: '0x1' }));
       rejects(() => applyGasEstimate({}, { callGasLimit: '0x0', verificationGasLimit: '0x1', preVerificationGas: '0x1' }));
-      return 'Bundler estimate plus the configured headroom on call and verification gas; preVerificationGas verbatim; missing or zero fields block.';
+      return 'Every gas field is the bundler number itself: no headroom, no floor, no cap; missing or zero fields block.';
     }],
     ['v0.6 paymasterAndData is carried verbatim, never parsed for gas limits', () => {
       const op = {};

@@ -1,11 +1,8 @@
-// ERC-4337 v0.6 gas fields and paymaster data. Every limit starts from the bundler's
-// eth_estimateUserOperationGas result; the only adjustment is the operator's own configured
-// headroom, so a fee move between estimate and inclusion cannot revert the operation.
+// ERC-4337 v0.6 gas fields and paymaster data. Every limit is the bundler's own
+// eth_estimateUserOperationGas result, verbatim: nothing is added, scaled, floored or capped.
 import { qty, requireUint } from '@/lib/abi';
 
 export const GAS_FIELDS = ['callGasLimit', 'verificationGasLimit', 'preVerificationGas'];
-// Execution gas that can run short when fees move; preVerificationGas is billed as declared.
-const HEADROOM_FIELDS = ['callGasLimit', 'verificationGasLimit'];
 const ZERO_ADDRESS = /^0x0{40}$/i;
 
 const positive = (value, field) => {
@@ -14,15 +11,9 @@ const positive = (value, field) => {
   return n;
 };
 
-const withHeadroom = (base, headroomBps) => {
-  const bps = BigInt(Math.min(30000, Math.max(10000, Math.round(Number(headroomBps) || 10000))));
-  return bps === 10000n ? base : (base * bps + 9999n) / 10000n;
-};
-
-// The operation carries no gas allocation until the bundler supplies one. Each field becomes the
-// bundler's own number plus the headroom the operator configured (their own ceiling, never a
-// fixed floor or cap of its own), so a fee move between estimate and inclusion cannot starve it.
-export function applyGasEstimate(op, estimated, headroomBps = 10000) {
+// The operation carries no gas allocation until the bundler supplies one, and each field then
+// becomes exactly the number the bundler measured. Nothing is added, scaled or capped on top.
+export function applyGasEstimate(op, estimated) {
   if (!estimated || typeof estimated !== 'object') {
     throw new Error('Bundler returned no UserOperation gas estimate; operation blocked.');
   }
@@ -31,7 +22,7 @@ export function applyGasEstimate(op, estimated, headroomBps = 10000) {
       throw new Error(`Bundler omitted ${field}; no fallback gas limit is allowed.`);
     }
     const base = positive(estimated[field], field);
-    op[field] = qty(HEADROOM_FIELDS.includes(field) ? withHeadroom(base, headroomBps) : base);
+    op[field] = qty(base);
   }
 }
 

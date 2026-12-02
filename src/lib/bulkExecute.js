@@ -1,7 +1,7 @@
 // Bulk execution: validated routes are queued and submitted together as one sponsored
 // UserOperation batch. The batch goes through the same prepareUserOperation path as a single
-// trade, so its gas comes from the bundler's estimate for the whole batch plus the configured
-// headroom, and the paymaster data is validated and packed identically.
+// trade, so its gas is the bundler's own estimate for the whole batch with nothing added on top,
+// and the paymaster data is carried verbatim identically.
 import { base44 } from '@/api/base44Client';
 import { CHAINS } from './chainConfig';
 import { getTxReceipt } from './rpcProvider';

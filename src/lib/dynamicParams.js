@@ -28,22 +28,15 @@ export function dynamicSlippageBps(config = {}, { hops = 4, spreadBps = 0, conge
   return clamp(Math.round(ceiling * share), Math.min(floor, ceiling), ceiling);
 }
 
-export function dynamicGasMultiplier(config = {}, { hops = 4, congestion = 0.5, latencyMs = 0 } = {}) {
-  const ceiling = clamp(Number(config.gas_multiplier) || 1.15, 1, 3);
-  if (!dynamicEnabled(config)) return ceiling;
-  const bid = clamp(Number(congestion) || 0, 0, 1);
-  const overrun = clamp((Number(latencyMs) - 1500) / 4500, 0, 1);
-  const hopTerm = 0.02 * Math.max(0, Number(hops) - 2);
-  return round2(clamp(1 + 0.25 * bid + 0.12 * overrun + hopTerm, 1, ceiling));
+// Gas is never padded. No bid, no latency term, no configured multiplier: every caller receives
+// the chain's or bundler's own measured figure, so the number sent is the number measured.
+export function dynamicGasMultiplier() {
+  return 1;
 }
 
-// The application no longer imposes a max-gas ceiling. Gas headroom is calculated,
-// while the RPC/bundler/chain remain the only validators of usable limits.
-export function dynamicGasLimit(baseGas, config = {}, params = {}) {
-  const multiplier = dynamicGasMultiplier(config, params);
+export function dynamicGasLimit(baseGas) {
   const safeBase = Number.isFinite(Number(baseGas)) ? Number(baseGas) : 0;
-  const gasLimit = Math.ceil(safeBase * multiplier);
-  return { multiplier, gasLimit, ceiling: 0, overCeiling: false };
+  return { multiplier: 1, gasLimit: Math.ceil(safeBase), ceiling: 0, overCeiling: false };
 }
 
 export function gasCeilingError() {

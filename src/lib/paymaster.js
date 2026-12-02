@@ -7,7 +7,6 @@ import { signHash, eip191Hash, addressFromPriv } from '@/lib/secp256k1';
 import { normalizeAccountCalls, encodeAccountCalls, verifyAccountCalls } from '@/lib/accountCalls';
 import { GAS_FIELDS, applyGasEstimate, applyFinalPaymasterData } from '@/lib/userOpGas';
 import { readUserOperationEvent } from '@/lib/userOpReceipt';
-import { dynamicGasMultiplier, congestionFromFees } from '@/lib/dynamicParams';
 
 export const ENTRY_POINT = '0x5FF137D4b0FDCD49DcA30c7CF57E578a026d2789';
 export const ACCOUNT_FACTORY = '0x9406Cc6185a346906296840746125a0E44976454';
@@ -186,11 +185,6 @@ export async function prepareUserOperation({ config, chain = 'base', cdpUrl, rpc
   const nonceRaw = await rpc(rpcUrl, 'eth_call', [{ to: ENTRY_POINT, data: '0x' + sel('getNonce(address,uint192)') + addrWord(sender) + word(0) }, 'latest']);
   const fees = await feeData(rpcUrl, endpoint);
   const op = buildUserOp({ sender, nonce: BigInt(nonceRaw), initCode: init.initCode, callData: encoded, fees });
-  // Headroom comes from the operator's own configured ceiling (gas_multiplier, dynamic when
-  // enabled), never from a fixed constant, so execution gas cannot run short on a fee move.
-  const headroomBps = Math.round(dynamicGasMultiplier(config, {
-    hops: requested.length, congestion: congestionFromFees(fees), latencyMs: 0,
-  }) * 10000);
   const signCurrent = async () => {
     const hash = await computeUserOpHash(rpcUrl, op);
     const sig = await signHash(ownerPriv, eip191Hash(hash));
@@ -213,8 +207,8 @@ export async function prepareUserOperation({ config, chain = 'base', cdpUrl, rpc
   if (stub.maxPriorityFeePerGas) op.maxPriorityFeePerGas = qty(BigInt(stub.maxPriorityFeePerGas));
   await signCurrent();
   const estimated = await rpc(endpoint, 'eth_estimateUserOperationGas', [rpcOp(op), ENTRY_POINT], 45000);
-  // Gas limits are the bundler's own numbers plus the configured headroom.
-  applyGasEstimate(op, estimated, headroomBps);
+  // Gas limits are the bundler's own numbers, verbatim.
+  applyGasEstimate(op, estimated);
   // No application, paymaster, or trade gas ceiling is enforced.
   void enforceGasCeiling;
   await signCurrent();
@@ -229,10 +223,10 @@ export async function prepareUserOperation({ config, chain = 'base', cdpUrl, rpc
     throw new Error('UserOperation signature does not recover the system signer; operation blocked.');
   }
   const finalEstimate = await rpc(endpoint, 'eth_estimateUserOperationGas', [rpcOp(op), ENTRY_POINT], 45000);
-  // The signed operation carries the bundler's latest estimate plus the configured headroom,
-  // so the limits inside the UserOperation never drift from what the bundler just measured.
+  // The signed operation carries the bundler's latest estimate verbatim, so the limits inside
+  // the UserOperation never drift from what the bundler just measured.
   const expected = {};
-  applyGasEstimate(expected, finalEstimate, headroomBps);
+  applyGasEstimate(expected, finalEstimate);
   if (GAS_FIELDS.some(f => String(op[f]) !== String(expected[f]))) {
     for (const f of GAS_FIELDS) op[f] = expected[f];
     opHash = await signCurrent();

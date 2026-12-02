@@ -108,7 +108,7 @@ export async function deployViaEoa({ chain, config, signer, bytecode, aavePool, 
   const nonce = await getNonce(rpcUrl, owner);
   const sent = await sendAndWait(rpcUrl, signer.priv, {
     nonce, maxPriorityFeePerGas: fees.maxPriorityFeePerGas, maxFeePerGas: fees.maxFeePerGas,
-    gasLimit: Math.ceil(estimatedGas * (Number(config.gas_multiplier) || 1.15)),
+    gasLimit: estimatedGas,
     to: CREATE2_PROXY, value: 0n, data,
   }, cc.id);
   if (!sent.receipt || sent.receipt.status !== '0x1' || !(await isContract(rpcUrl, predicted))) {
