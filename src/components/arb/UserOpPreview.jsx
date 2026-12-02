@@ -62,6 +62,8 @@ export default function UserOpPreview({ config, signer }) {
           <Row label="callGasLimit" value={String(BigInt(op.callGasLimit))} />
           <Row label="verificationGasLimit" value={String(BigInt(op.verificationGasLimit))} />
           <Row label="preVerificationGas" value={String(BigInt(op.preVerificationGas))} />
+          <Row label="paymaster verification gas — bundler reported" value={state.prepared.bundlerGas?.paymaster?.paymasterVerificationGasLimit ?? 'not reported by this bundler'} />
+          <Row label="paymaster postOp gas — bundler reported" value={state.prepared.bundlerGas?.paymaster?.paymasterPostOpGasLimit ?? 'not reported by this bundler'} />
           <Row label="maxFeePerGas" value={String(BigInt(op.maxFeePerGas))} />
           <Row label="maxPriorityFeePerGas" value={String(BigInt(op.maxPriorityFeePerGas))} />
           <Row label="paymasterAndData" value={`${op.paymasterAndData.slice(0, 42)}… (${(op.paymasterAndData.length - 2) / 2} bytes)`} />

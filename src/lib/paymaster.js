@@ -6,6 +6,7 @@ import { validateCdpUrl, requirePolicyConfirmation } from '@/lib/cdpPolicy';
 import { signHash, eip191Hash, addressFromPriv } from '@/lib/secp256k1';
 import { normalizeAccountCalls, encodeAccountCalls, verifyAccountCalls } from '@/lib/accountCalls';
 import { GAS_FIELDS, applyGasEstimate, applyFinalPaymasterData } from '@/lib/userOpGas';
+import { readUserOperationEvent } from '@/lib/userOpReceipt';
 import { dynamicGasMultiplier, congestionFromFees } from '@/lib/dynamicParams';
 
 export const ENTRY_POINT = '0x5FF137D4b0FDCD49DcA30c7CF57E578a026d2789';
@@ -122,6 +123,22 @@ export function buildUserOp({ sender, nonce, initCode, callData, fees, signature
   };
 }
 
+const GAS_KEYS = [
+  'callGasLimit', 'verificationGasLimit', 'preVerificationGas', 'maxFeePerGas', 'maxPriorityFeePerGas',
+  'paymasterVerificationGasLimit', 'paymasterPostOpGasLimit',
+];
+
+// Every gas and fee figure a bundler or paymaster response carried, as exact decimal strings and
+// otherwise untouched. Nothing is derived here: a key appears only if the response included it.
+const bundlerFigures = (...sources) => {
+  const out = {};
+  for (const key of GAS_KEYS) {
+    const hit = sources.find(source => source?.[key] != null);
+    if (hit) out[key] = String(BigInt(hit[key]));
+  }
+  return out;
+};
+
 function rpcOp(op) {
   const { paymasterAndData, ...rest } = op;
   return paymasterAndData && paymasterAndData !== '0x' ? { ...rest, paymasterAndData } : rest;
@@ -220,8 +237,19 @@ export async function prepareUserOperation({ config, chain = 'base', cdpUrl, rpc
     for (const f of GAS_FIELDS) op[f] = expected[f];
     opHash = await signCurrent();
   }
-  addLog?.('info', `Signed v0.6 batch verified (${requested.length} calls). Gas: call ${BigInt(op.callGasLimit)}, verification ${BigInt(op.verificationGasLimit)}, pre-verification ${BigInt(op.preVerificationGas)}.`);
-  return { op, opHash, signature: op.signature, sender, accountDeployed: deployed, ...init, estimated, finalEstimate, chainId, calls: requested.map(call => ({ ...call, value: call.value.toString() })) };
+  // Everything the bundler and paymaster reported about this operation's gas, kept verbatim so
+  // the signed limits, the measured estimate and the paymaster's own limits are all on record.
+  const bundlerGas = {
+    signed: bundlerFigures(op),
+    estimate: bundlerFigures(estimated),
+    finalEstimate: bundlerFigures(finalEstimate),
+    paymaster: bundlerFigures(stub, final, estimated),
+  };
+  const sponsored = bundlerGas.paymaster;
+  addLog?.('info', `Signed v0.6 batch verified (${requested.length} calls). Bundler gas: call ${bundlerGas.signed.callGasLimit}, verification ${bundlerGas.signed.verificationGasLimit}, pre-verification ${bundlerGas.signed.preVerificationGas}`
+    + `${sponsored.paymasterVerificationGasLimit ? `, paymaster verification ${sponsored.paymasterVerificationGasLimit}` : ''}`
+    + `${sponsored.paymasterPostOpGasLimit ? `, paymaster postOp ${sponsored.paymasterPostOpGasLimit}` : ''}.`);
+  return { op, opHash, signature: op.signature, sender, accountDeployed: deployed, ...init, estimated, finalEstimate, bundlerGas, chainId, calls: requested.map(call => ({ ...call, value: call.value.toString() })) };
 }
 
 export function submitSponsoredCall(args) {
@@ -245,6 +273,12 @@ async function sendSponsoredCall(args) {
     await new Promise(r => setTimeout(r, 2000));
     const r = await rpc(endpoint, 'eth_getUserOperationReceipt', [opHash]).catch(() => null);
     if (r) {
+      // The bundler's receipt is the only source for what the operation actually spent.
+      const event = readUserOperationEvent(r.receipt, ENTRY_POINT);
+      const actualGas = event?.actualGasUsed ?? (r.receipt?.gasUsed ? parseInt(r.receipt.gasUsed, 16) : 0);
+      const actualCost = event?.actualGasCostWei ?? '—';
+      const gasPrice = r.receipt?.effectiveGasPrice ? BigInt(r.receipt.effectiveGasPrice).toString() : '—';
+      addLog?.('info', `Bundler receipt ${opHash.slice(0, 10)}…: actual gas ${actualGas}, cost ${actualCost} wei, effective gas price ${gasPrice} wei`);
       if (!r.success) {
         const err = new Error(`UserOp reverted (tx ${r.receipt?.transactionHash})`);
         err.revertedOnChain = true;
