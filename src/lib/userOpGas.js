@@ -1,13 +1,11 @@
 // ERC-4337 v0.6 gas fields and paymaster data. Every limit starts from the bundler's
 // eth_estimateUserOperationGas result; the only adjustment is the operator's own configured
 // headroom, so a fee move between estimate and inclusion cannot revert the operation.
-import { qty, word, requireUint } from '@/lib/abi';
+import { qty, requireUint } from '@/lib/abi';
 
 export const GAS_FIELDS = ['callGasLimit', 'verificationGasLimit', 'preVerificationGas'];
 // Execution gas that can run short when fees move; preVerificationGas is billed as declared.
 const HEADROOM_FIELDS = ['callGasLimit', 'verificationGasLimit'];
-// EntryPoint v0.6 paymasterAndData header: address (20) ‖ verification limit (32) ‖ postOp limit (32).
-const PAYMASTER_HEADER_BYTES = 64;
 const ZERO_ADDRESS = /^0x0{40}$/i;
 
 const positive = (value, field) => {
@@ -37,12 +35,13 @@ export function applyGasEstimate(op, estimated, headroomBps = 10000) {
   }
 }
 
-// A v0.6 paymasterAndData is the paymaster address, then its verification and postOp gas limits,
-// then the paymaster's own data (which carries its signature). A blob that already carries that
-// header is passed through byte for byte, because the paymaster signed over it; a bare
-// address+data blob is packed with the limits the paymaster and bundler returned, so EntryPoint
-// can decode it instead of rejecting the operation on a malformed field.
-export function applyFinalPaymasterData(op, final, limits = {}) {
+// EntryPoint v0.6 has no gas-limit header inside paymasterAndData: the field is the paymaster
+// address followed by exactly the bytes that paymaster signed (its validity window and
+// signature). Only v0.7 prepends verificationGasLimit and postOpGasLimit words, so the tail is
+// never read as limits here — doing that turned a paymaster's validity window into gas figures
+// in the trillions and made the bundler refuse the operation. The blob is carried byte for byte
+// and the paymaster's own gas/fee fields, when it returns them, are taken verbatim.
+export function applyFinalPaymasterData(op, final) {
   const blob = String(final?.paymasterAndData || '').toLowerCase();
   if (!/^0x(?:[\da-f]{2})+$/.test(blob)) {
     throw new Error('The paymaster returned no valid paymasterAndData; no transaction was sent.');
@@ -51,21 +50,7 @@ export function applyFinalPaymasterData(op, final, limits = {}) {
   if (!/^0x[\da-f]{40}$/.test(paymaster) || ZERO_ADDRESS.test(paymaster)) {
     throw new Error('The paymaster returned the zero address; no transaction was sent.');
   }
-  const tail = blob.slice(42);
-  const packed = tail.length / 2 >= PAYMASTER_HEADER_BYTES;
-
-  const readLimit = (packedValue, supplied, field) => {
-    if (!packed && supplied == null) {
-      throw new Error(`The paymaster returned a bare address with no ${field}; the operation cannot be packed for v0.6.`);
-    }
-    const n = requireUint(packed ? packedValue : supplied, 256, field);
-    if (n === 0n) throw new Error(`${field} is zero; the bundler would reject the operation.`);
-    return n;
-  };
-  const verification = readLimit(packed ? '0x' + tail.slice(0, 64) : null, limits.verification, 'paymasterVerificationGasLimit');
-  const postOp = readLimit(packed ? '0x' + tail.slice(64, 128) : null, limits.postOp, 'paymasterPostOpGasLimit');
-
-  op.paymasterAndData = packed ? blob : paymaster + word(verification) + word(postOp) + tail;
+  op.paymasterAndData = blob;
 
   for (const field of GAS_FIELDS) {
     if (final[field] == null) continue;

@@ -63,23 +63,20 @@ export default function executionEncodingTests() {
       rejects(() => applyGasEstimate({}, { callGasLimit: '0x0', verificationGasLimit: '0x1', preVerificationGas: '0x1' }));
       return 'Bundler estimate plus the configured headroom on call and verification gas; preVerificationGas verbatim; missing or zero fields block.';
     }],
-    ['v0.6 paymasterAndData is packed and validated before signing', () => {
+    ['v0.6 paymasterAndData is carried verbatim, never parsed for gas limits', () => {
       const op = {};
       applyFinalPaymasterData(op, { paymasterAndData: PAYMASTER_BLOB });
-      assert(op.paymasterAndData === PAYMASTER_BLOB, 'A blob already carrying the v0.6 header must be carried byte for byte.');
-      applyFinalPaymasterData(op, { paymasterAndData: BARE_PAYMASTER_BLOB }, { verification: '0x5208', postOp: '0x2710' });
-      assert(op.paymasterAndData === A + word(21000) + word(10000) + 'abcd', `Bare blob must be packed address ‖ verification ‖ postOp ‖ data, got ${op.paymasterAndData}`);
-      rejects(() => applyFinalPaymasterData(op, { paymasterAndData: BARE_PAYMASTER_BLOB }));
-      rejects(() => applyFinalPaymasterData(op, { paymasterAndData: BARE_PAYMASTER_BLOB }, { verification: '0x5208' }));
+      assert(op.paymasterAndData === PAYMASTER_BLOB, 'The paymaster blob must be carried byte for byte.');
+      applyFinalPaymasterData(op, { paymasterAndData: BARE_PAYMASTER_BLOB });
+      assert(op.paymasterAndData === BARE_PAYMASTER_BLOB, 'A short address-plus-data blob is v0.6 data, not a missing header: it must never be repacked.');
       applyFinalPaymasterData(op, { paymasterAndData: PAYMASTER_BLOB, callGasLimit: '0x5208' });
       assert(BigInt(op.callGasLimit) === 21000n, `paymaster callGasLimit carried verbatim, got ${BigInt(op.callGasLimit)}`);
-      rejects(() => applyFinalPaymasterData(op, { paymasterAndData: A + word(0) + word(40000) }));
-      rejects(() => applyFinalPaymasterData(op, { paymasterAndData: A + word(50000) + word(0) }));
+      assert(!('verificationGasLimit' in op), 'A validity window inside the blob must never surface as a gas limit.');
       rejects(() => applyFinalPaymasterData(op, { paymasterAndData: PAYMASTER_BLOB, callGasLimit: '0x0' }));
       rejects(() => applyFinalPaymasterData(op, { paymasterAndData: '0x' }));
       rejects(() => applyFinalPaymasterData(op, { paymasterAndData: '0x' + '0'.repeat(40) }));
       rejects(() => applyFinalPaymasterData(op, {}));
-      return 'Address ‖ verification ‖ postOp ‖ data accepted byte for byte; bare blobs packed; zero address or zero limits blocked.';
+      return 'Paymaster address ‖ data is passed through untouched, paymaster gas fields verbatim, zero address and malformed blobs blocked.';
     }],
     ['Executor route encodes the deployed Step[] interface', () => {
       const steps = [
