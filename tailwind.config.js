@@ -68,6 +68,14 @@ module.exports = {
   			mono: ['var(--font-mono)']
   		},
   		keyframes: {
+  			'loading-slide': {
+  				from: {
+  					transform: 'translateX(-110%)'
+  				},
+  				to: {
+  					transform: 'translateX(420%)'
+  				}
+  			},
   			'accordion-down': {
   				from: {
   					height: '0'
@@ -86,6 +94,7 @@ module.exports = {
   			}
   		},
   		animation: {
+  			'loading-slide': 'loading-slide 1.2s ease-in-out infinite',
   			'accordion-down': 'accordion-down 0.2s ease-out',
   			'accordion-up': 'accordion-up 0.2s ease-out'
   		}

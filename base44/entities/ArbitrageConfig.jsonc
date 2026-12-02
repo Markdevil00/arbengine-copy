@@ -193,6 +193,18 @@
       "type": "boolean",
       "default": true
     },
+    "bulk_execution": {
+      "type": "boolean",
+      "default": false,
+      "description": "Queue validated routes and submit up to bulk_batch_size of them together in one sponsored UserOperation batch."
+    },
+    "bulk_batch_size": {
+      "type": "number",
+      "default": 3,
+      "minimum": 2,
+      "maximum": 10,
+      "description": "Routes sent in one batch. The batch is atomic: a route that reverts reverts the batch."
+    },
     "profit_destination_wallet": {
       "type": "string"
     },
