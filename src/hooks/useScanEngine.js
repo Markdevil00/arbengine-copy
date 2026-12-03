@@ -15,6 +15,7 @@ import { executesOnChain, executionBlockers } from '@/lib/chainExecution';
 import { rankCandidates, recordSettlement, routeKey } from '@/lib/settlement';
 import { baseToUsd, unitsToNumber, formatUsd } from '@/lib/precise';
 import { recordRouteFailure, clearRouteCooldown, isOnChainFailure } from '@/lib/routeCooldown';
+import { executeBulk, routeKeyOf } from '@/lib/bulkExecute';
 
 export function useScanEngine({ config, signer, addLog, onTrade }) {
   const [running, setRunning] = useState(false);
@@ -25,6 +26,10 @@ export function useScanEngine({ config, signer, addLog, onTrade }) {
   const [nearMisses, setNearMisses] = useState([]);
   const [optimizerState, setOptimizerState] = useState(null);
   const [executing, setExecuting] = useState(false);
+  const [bulkQueue, setBulkQueue] = useState([]);
+  const [bulkResults, setBulkResults] = useState([]);
+  const [bulkRunning, setBulkRunning] = useState(false);
+  const bulkQueueRef = useRef([]);
   const executingRef = useRef(false);
   const timerRef = useRef(null);
   const cycleRef = useRef(0);
@@ -46,6 +51,53 @@ export function useScanEngine({ config, signer, addLog, onTrade }) {
     if (recentLogsRef.current.size > 300) recentLogsRef.current.clear();
     addLog(type, message);
   }, [addLog]);
+
+  // Validated routes wait here until a batch is sent; nothing is dropped between cycles.
+  const enqueueBulk = useCallback((routes) => {
+    const next = [...bulkQueueRef.current];
+    for (const c of routes || []) {
+      if (!c) continue;
+      const key = routeKeyOf(c);
+      if (next.some(r => routeKeyOf(r) === key)) continue;
+      next.push(c);
+    }
+    const capped = next.slice(0, 24);
+    bulkQueueRef.current = capped;
+    setBulkQueue(capped);
+  }, []);
+
+  const runBulk = useCallback(async (routes) => {
+    const list = Array.isArray(routes) && routes.length ? routes : bulkQueueRef.current;
+    if (!signerRef.current) { addLog('error', 'Unlock the signer first'); return { success: false, error: 'Unlock the signer first' }; }
+    if (list.length < 2) { addLog('error', 'Bulk execution needs at least two validated routes on one chain'); return { success: false, error: 'Need at least two routes' }; }
+    executingRef.current = true;
+    setExecuting(true);
+    setBulkRunning(true);
+    try {
+      const results = await executeBulk({ candidates: list, config: configRef.current, signer: signerRef.current, addLog });
+      setBulkResults(results);
+      const done = new Set(results.map(r => r.routeKey));
+      const remaining = bulkQueueRef.current.filter(r => !done.has(routeKeyOf(r)));
+      bulkQueueRef.current = remaining;
+      setBulkQueue(remaining);
+      for (const r of results) {
+        if (r.success) clearRouteCooldown(r.route.chain, r.route.route);
+        else if (r.txHash) recordRouteFailure(r.route.chain, r.route.route, 'reverted on chain');
+        recordSettlement({ chain: r.route.chain, routeKey: r.routeKey, spreadBps: r.route.spreadBps || 0, netUsd: unitsToNumber(r.netUnits || 0n), txHash: r.txHash, success: r.success });
+      }
+      const ok = results.filter(r => r.success).length;
+      addLog(ok ? 'success' : 'error', `Bulk batch: ${ok}/${results.length} routes settled${results[0]?.txHash ? ` · ${results[0].txHash}` : ''}`);
+      onTrade?.(results);
+      return { success: ok > 0, results };
+    } catch (err) {
+      addLog('error', `Bulk execution failed: ${err.message}`);
+      return { success: false, error: err.message };
+    } finally {
+      executingRef.current = false;
+      setExecuting(false);
+      setBulkRunning(false);
+    }
+  }, [addLog, onTrade]);
 
   const runOnce = useCallback(async () => {
     if (busyRef.current) return;
@@ -101,7 +153,13 @@ export function useScanEngine({ config, signer, addLog, onTrade }) {
     if (opps.length > 0) dryRuns.autoRun(opps);
 
     const bestExec = opps[0];
-    if (cfg.auto_execute && signerRef.current && bestExec && !executingRef.current) {
+    if (cfg.bulk_execution) enqueueBulk(opps);
+    // Bulk mode sends the queue as one batch instead of the single best route.
+    const bulkReady = cfg.bulk_execution && cfg.auto_execute && !cfg.dry_run_mode && signerRef.current
+      && !executingRef.current && bulkQueueRef.current.length >= 2;
+    if (bulkReady) {
+      runBulk();
+    } else if (cfg.auto_execute && signerRef.current && bestExec && !executingRef.current) {
       executingRef.current = true;
       if (cfg.dry_run_mode) {
         addLog('execute', 'Dry-run mode: simulating the best confirmed opportunity..');
@@ -114,7 +172,7 @@ export function useScanEngine({ config, signer, addLog, onTrade }) {
     setScanning(false);
     busyRef.current = false;
     return { wasHot: opps.length > 0 };
-  }, [addLog, emit, results, dryRuns]);
+  }, [addLog, emit, results, dryRuns, enqueueBulk, runBulk]);
 
   const handleDryRun = useCallback(async (opp) => {
     executingRef.current = true;
@@ -144,6 +202,7 @@ export function useScanEngine({ config, signer, addLog, onTrade }) {
       else if (res.txHash) recordRouteFailure(opp.chain, opp.route, 'reverted on chain');
       const priceUnits = BigInt(opp.startPriceUnits || 0);
       const profitUnits = res.success ? baseToUsd(BigInt(res.settledProfit || 0), opp.startToken.decimals, priceUnits) : 0n;
+      // No gas fee is netted from the trade: the settled profit is the net.
       const netUnits = profitUnits;
       await base44.entities.ArbitrageTrade.update(trade.id, {
         status: res.success ? 'success' : (res.txHash ? 'executing' : 'reverted'), tx_hash: res.txHash, block_number: res.blockNumber,
@@ -203,6 +262,7 @@ export function useScanEngine({ config, signer, addLog, onTrade }) {
   return {
     running, scanning, executing, results, history, opportunities, nearMisses, optimizerState,
     dryRuns: dryRuns.recent, dryRunById: dryRuns.byId, dryRunRunning: dryRuns.running,
+    bulkQueue, bulkResults, bulkRunning, runBulk,
     start, stop, scanNow: runOnce, dryRun: handleDryRun, execute: handleExecute,
   };
 }

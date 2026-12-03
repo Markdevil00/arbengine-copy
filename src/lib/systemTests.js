@@ -5,7 +5,7 @@ import { sanitizeConfig, computeCostModel } from './configLimits';
 import { netEconomics, classify } from './simulate';
 import { reduceObservation } from './settlementPlane';
 import { enumerateCycles, circulation } from './graph';
-import { estimateGasForRoute, txBytes } from './gas';
+import { estimateGasForRoute, recordMeasuredGas, txBytes } from './gas';
 import { hasSponsor, cdpUrlFor, cdpProjectId, CDP_ENTITY_ID_LIVE } from './freeTier';
 import executionEncodingTests from '@/lib/executionEncodingTests';
 import { auditMicroProfit } from './microProfit';
@@ -180,14 +180,19 @@ export function runSystemTests() {
     return 'open chain yields 0 loops';
   }));
 
-  // ── Gas units still exist for tx building ────────────────────────────────
-  results.push(t('Gas model grows with hops and calldata', () => {
+  // ── Gas units come from the chain, never from a table ────────────────────
+  results.push(t('Gas units follow measured actuals, never a hardcoded table', () => {
     const step = { edge: { tokenKind: 'v2' }, gas: 0 };
-    const g2 = estimateGasForRoute([step, step], 'balancer');
-    const g4 = estimateGasForRoute([step, step, step, step], 'balancer');
-    assert(g4 > g2, `4 hops (${g4}) must cost more gas than 2 (${g2})`);
+    assert(estimateGasForRoute([step, step], 'balancer', { chain: 'base' }) === null, 'an unmeasured route must not invent a gas figure');
+    recordMeasuredGas('base', 'balancer', 2, 400000);
+    recordMeasuredGas('base', 'balancer', 4, 636057);
+    assert(estimateGasForRoute([step, step], 'balancer', { chain: 'base' }) === 400000, 'the measured 2-hop gas must be used');
+    assert(estimateGasForRoute([step, step, step, step], 'balancer', { chain: 'base' }) === 636057, 'the measured 4-hop gas must be used');
+    recordMeasuredGas('base', 'balancer', 2, 500000);
+    assert(estimateGasForRoute([step, step], 'balancer', { chain: 'base' }) === 435000, 'the newest measurement must move the figure');
+    assert(estimateGasForRoute([step, step], 'balancer', { chain: 'base', estimate: 700000 }) === 700000, 'the bundler figure must win when supplied');
     assert(txBytes(4) > txBytes(2), 'tx size must grow with hops');
-    return `2 hops ${g2.toLocaleString()} → 4 hops ${g4.toLocaleString()}`;
+    return 'Unmeasured routes report no gas; measured actuals and bundler figures are the only sources';
   }));
 
   // ── Sub-cent capture audit ───────────────────────────────────────────────
@@ -326,19 +331,16 @@ export function runSystemTests() {
     return `${calm} bps calm → ${busy} bps busy, ceiling 30`;
   }));
 
-  results.push(t('Gas headroom adapts to fees and latency inside the ceiling', () => {
+  results.push(t('Gas is never padded above the measured figure', () => {
     const cfg = { gas_multiplier: 1.15, dynamic_params: true };
     const calm = dynamicGasMultiplier(cfg, { hops: 4, congestion: 0.1, latencyMs: 400 });
     const busy = dynamicGasMultiplier(cfg, { hops: 4, congestion: 1, latencyMs: 6000 });
-    assert(calm >= 1 && calm < busy, `calm ${calm} vs busy ${busy}`);
-    assert(busy <= 1.15, `busy ${busy} must respect the ceiling`);
-    assert(dynamicGasMultiplier(cfg, { hops: 4, congestion: 1, latencyMs: 9000 }) <= 1.15, 'latency cannot push past the ceiling');
-    assert(dynamicGasMultiplier({ ...cfg, dynamic_params: false }, { congestion: 0.1 }) === 1.15, 'off means the configured value');
-    const wide = dynamicGasMultiplier({ gas_multiplier: 2 }, { hops: 4, congestion: 1, latencyMs: 9000 });
-    assert(wide > 1.15, `a wider ceiling must be usable, got ${wide}`);
+    assert(calm === 1 && busy === 1, `no multiplier may inflate gas: calm ${calm}, busy ${busy}`);
+    assert(dynamicGasMultiplier({ gas_multiplier: 2 }, { hops: 4, congestion: 1, latencyMs: 9000 }) === 1, 'a wider ceiling changes nothing');
+    assert(dynamicGasMultiplier({ ...cfg, dynamic_params: false }, { congestion: 0.1 }) === 1, 'turning dynamics off adds nothing either');
     const limit = dynamicGasLimit(1000000, cfg, { hops: 4, congestion: 0.1 });
-    assert(limit.gasLimit >= 1000000 && limit.multiplier === calm, 'the limit is the estimate times the dynamic multiplier');
-    return `${calm.toFixed(2)}× calm → ${busy.toFixed(2)}× busy (ceiling 1.15×)`;
+    assert(limit.gasLimit === 1000000 && limit.multiplier === 1, `the limit is the measured estimate, untouched, got ${limit.gasLimit}`);
+    return '1.00× at every congestion, latency and ceiling; the measured estimate is sent as-is';
   }));
 
   results.push(t('Congestion reads the fee market, not a constant', () => {
@@ -391,15 +393,21 @@ export function runSystemTests() {
     return `micro refuses ${refused.gasLimit.toLocaleString()} > ${micro.max_gas_limit.toLocaleString()}; balanced fits`;
   }));
 
-  results.push(t('A gas ceiling formats exactly and never trips on the app floor', () => {
+  results.push(t('Bundler gas estimates are signed exactly as measured, with no padding', () => {
     assert(gasCeilingError(2500000n, 1000000, "base") === null, "gasCeilingError returns null when uncapped");
-    const light = { callGasLimit: '0x0' };
-    applyGasEstimate(light, { callGasLimit: '0x30d40', verificationGasLimit: '0x2710', preVerificationGas: '0x5208' }, { max_gas_limit: 1000000, gas_multiplier: 1.15 }, true);
-    assert(BigInt(light.callGasLimit) >= 1000000n, `unexpected callGasLimit ${BigInt(light.callGasLimit)}`);
-    const heavy = { callGasLimit: '0x0' };
-    applyGasEstimate(heavy, { callGasLimit: '0xf4240' }, { max_gas_limit: 1000000, gas_multiplier: 1.15 }, true);
-    assert(BigInt(heavy.callGasLimit) === 2000000n, `expected MIN_GAS callGasLimit 2000000n, got ${BigInt(heavy.callGasLimit)}`);
-    return 'BigInt and numeric requirements format; the 2M floor yields to a 1M ceiling; a measured 1M still buffers to 1.15M';
+    const estimate = { callGasLimit: '0x30d40', verificationGasLimit: '0x2710', preVerificationGas: '0x5208' };
+    const light = {};
+    applyGasEstimate(light, estimate);
+    assert(BigInt(light.callGasLimit) === 200000n, `unexpected callGasLimit ${BigInt(light.callGasLimit)}`);
+    const heavy = {};
+    applyGasEstimate(heavy, { ...estimate, callGasLimit: '0xf4240' });
+    assert(BigInt(heavy.callGasLimit) === 1000000n, `a measured 1M must pass through, got ${BigInt(heavy.callGasLimit)}`);
+    const buffered = {};
+    applyGasEstimate(buffered, estimate, 30000);
+    assert(BigInt(buffered.callGasLimit) === 200000n, `no headroom may inflate call gas, got ${BigInt(buffered.callGasLimit)}`);
+    assert(BigInt(buffered.verificationGasLimit) === 10000n, 'verification gas is never inflated either');
+    assert(BigInt(buffered.preVerificationGas) === 21000n, 'preVerificationGas is billed as declared and is never inflated');
+    return 'Bundler numbers are signed as measured: no headroom, no floor, no cap';
   }));
 
   // ── Detection stays alive on small edges and cannot starve itself ─────────

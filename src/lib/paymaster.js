@@ -5,8 +5,8 @@ import { CHAINS } from '@/lib/chainConfig';
 import { validateCdpUrl, requirePolicyConfirmation } from '@/lib/cdpPolicy';
 import { signHash, eip191Hash, addressFromPriv } from '@/lib/secp256k1';
 import { normalizeAccountCalls, encodeAccountCalls, verifyAccountCalls } from '@/lib/accountCalls';
-import { INITIAL_GAS, applyGasEstimate, applyFinalPaymasterData, verifyFinalGas } from '@/lib/userOpGas';
-import { congestionFromFees, dynamicGasMultiplier } from '@/lib/dynamicParams';
+import { GAS_FIELDS, applyGasEstimate, applyFinalPaymasterData } from '@/lib/userOpGas';
+import { readUserOperationEvent } from '@/lib/userOpReceipt';
 
 export const ENTRY_POINT = '0x5FF137D4b0FDCD49DcA30c7CF57E578a026d2789';
 export const ACCOUNT_FACTORY = '0x9406Cc6185a346906296840746125a0E44976454';
@@ -96,7 +96,7 @@ function encodeUserOpArgs(op) {
   }
   const head = [
     addrWord(op.sender), word(op.nonce), word(offsets.initCode), word(offsets.callData),
-    word(BigInt(op.callGasLimit)), word(BigInt(op.verificationGasLimit)), word(BigInt(op.preVerificationGas)),
+    word(BigInt(op.callGasLimit ?? 0)), word(BigInt(op.verificationGasLimit ?? 0)), word(BigInt(op.preVerificationGas ?? 0)),
     word(BigInt(op.maxFeePerGas)), word(BigInt(op.maxPriorityFeePerGas)), word(offsets.paymasterAndData), word(offsets.signature),
   ].join('');
   return '0x' + head + blobs.initCode + blobs.callData + blobs.paymasterAndData + blobs.signature;
@@ -115,13 +115,28 @@ export function buildUserOp({ sender, nonce, initCode, callData, fees, signature
     nonce: qty(nonce),
     initCode: initCode || '0x',
     callData,
-    ...INITIAL_GAS,
     maxFeePerGas: fees.maxFeePerGas,
     maxPriorityFeePerGas: fees.maxPriorityFeePerGas,
     paymasterAndData,
     signature,
   };
 }
+
+const GAS_KEYS = [
+  'callGasLimit', 'verificationGasLimit', 'preVerificationGas', 'maxFeePerGas', 'maxPriorityFeePerGas',
+  'paymasterVerificationGasLimit', 'paymasterPostOpGasLimit',
+];
+
+// Every gas and fee figure a bundler or paymaster response carried, as exact decimal strings and
+// otherwise untouched. Nothing is derived here: a key appears only if the response included it.
+const bundlerFigures = (...sources) => {
+  const out = {};
+  for (const key of GAS_KEYS) {
+    const hit = sources.find(source => source?.[key] != null);
+    if (hit) out[key] = String(BigInt(hit[key]));
+  }
+  return out;
+};
 
 function rpcOp(op) {
   const { paymasterAndData, ...rest } = op;
@@ -135,15 +150,14 @@ async function feeData(rpcUrl, bundlerUrl) {
       return { maxFeePerGas: qty(BigInt(p.fast.maxFeePerGas)), maxPriorityFeePerGas: qty(BigInt(p.fast.maxPriorityFeePerGas)) };
     }
   } catch { /* not every bundler exposes it */ }
-  let tip = 1000000n;
-  try { tip = BigInt(await rpc(rpcUrl, 'eth_maxPriorityFeePerGas', [])); } catch { /* default tip */ }
-  const block = await rpc(rpcUrl, 'eth_getBlockByNumber', ['latest', false]);
-  const base = block?.baseFeePerGas ? BigInt(block.baseFeePerGas) : 0n;
-  if (base === 0n) {
-    const gp = BigInt(await rpc(rpcUrl, 'eth_gasPrice', []));
-    return { maxFeePerGas: qty(gp), maxPriorityFeePerGas: qty(tip) };
-  }
-  return { maxFeePerGas: qty(base * 2n + tip), maxPriorityFeePerGas: qty(tip) };
+  // The node's own quote, used verbatim: no invented tip and no doubled base fee, so the
+  // operation's limits match the price the chain charges instead of overstating it.
+  const [gp, tip] = await Promise.all([
+    rpc(rpcUrl, 'eth_gasPrice', []).catch(() => null),
+    rpc(rpcUrl, 'eth_maxPriorityFeePerGas', []).catch(() => null),
+  ]);
+  if (!gp) throw new Error('The node returned no gas price; the operation was not built.');
+  return { maxFeePerGas: qty(BigInt(gp)), maxPriorityFeePerGas: qty(tip ? BigInt(tip) : 0n) };
 }
 
 export async function prepareUserOperation({ config, chain = 'base', cdpUrl, rpcUrl, owner, ownerPriv, target, callData, calls, value = 0n, chainId = 8453, addLog, preview = false, enforceGasCeiling = false }) {
@@ -182,23 +196,25 @@ export async function prepareUserOperation({ config, chain = 'base', cdpUrl, rpc
   const params = () => [rpcOp(op), ENTRY_POINT, qty(chainId), context];
 
   await signCurrent();
-  addLog?.('info', `Requesting CDP sponsorship for ${sender.slice(0, 10)}… (EntryPoint v0.6)`);
+  // Sponsorship is attached before any gas is measured: the account holds no deposit of its own,
+  // so an unsponsored estimate is refused and the operation never receives limits. The stub
+  // carries the paymaster's own gas fields, and the estimate that follows measures this exact
+  // sponsored operation, so every limit still comes from the bundler.
+  addLog?.('info', `Requesting sponsorship for ${sender.slice(0, 10)}… (EntryPoint v0.6)`);
   const stub = await rpc(endpoint, 'pm_getPaymasterStubData', params(), 30000);
   applyFinalPaymasterData(op, stub);
   if (stub.maxFeePerGas) op.maxFeePerGas = qty(BigInt(stub.maxFeePerGas));
   if (stub.maxPriorityFeePerGas) op.maxPriorityFeePerGas = qty(BigInt(stub.maxPriorityFeePerGas));
   await signCurrent();
   const estimated = await rpc(endpoint, 'eth_estimateUserOperationGas', [rpcOp(op), ENTRY_POINT], 45000);
-  const headroom = dynamicGasMultiplier(config, {
-    hops: Number(config?.max_hops) || 4, congestion: congestionFromFees(fees),
-  });
-  applyGasEstimate(op, estimated, { ...config, gas_multiplier: headroom }, deployed);
+  // Gas limits are the bundler's own numbers, verbatim.
+  applyGasEstimate(op, estimated);
   // No application, paymaster, or trade gas ceiling is enforced.
   void enforceGasCeiling;
   await signCurrent();
   const final = await rpc(endpoint, 'pm_getPaymasterData', params(), 45000);
   applyFinalPaymasterData(op, final);
-  const opHash = await signCurrent();
+  let opHash = await signCurrent();
   verifyAccountCalls(op.callData, requested);
 
   const recoveryData = eip191Hash(opHash) + word(parseInt(op.signature.slice(-2), 16)) + op.signature.slice(2, 130);
@@ -207,9 +223,27 @@ export async function prepareUserOperation({ config, chain = 'base', cdpUrl, rpc
     throw new Error('UserOperation signature does not recover the system signer; operation blocked.');
   }
   const finalEstimate = await rpc(endpoint, 'eth_estimateUserOperationGas', [rpcOp(op), ENTRY_POINT], 45000);
-  verifyFinalGas(op, finalEstimate);
-  addLog?.('info', `Signed v0.6 batch verified (${requested.length} calls). Gas: call ${BigInt(op.callGasLimit)}, verification ${BigInt(op.verificationGasLimit)}, pre-verification ${BigInt(op.preVerificationGas)}.`);
-  return { op, opHash, signature: op.signature, sender, accountDeployed: deployed, ...init, estimated, finalEstimate, chainId, calls: requested.map(call => ({ ...call, value: call.value.toString() })) };
+  // The signed operation carries the bundler's latest estimate verbatim, so the limits inside
+  // the UserOperation never drift from what the bundler just measured.
+  const expected = {};
+  applyGasEstimate(expected, finalEstimate);
+  if (GAS_FIELDS.some(f => String(op[f]) !== String(expected[f]))) {
+    for (const f of GAS_FIELDS) op[f] = expected[f];
+    opHash = await signCurrent();
+  }
+  // Everything the bundler and paymaster reported about this operation's gas, kept verbatim so
+  // the signed limits, the measured estimate and the paymaster's own limits are all on record.
+  const bundlerGas = {
+    signed: bundlerFigures(op),
+    estimate: bundlerFigures(estimated),
+    finalEstimate: bundlerFigures(finalEstimate),
+    paymaster: bundlerFigures(stub, final, estimated),
+  };
+  const sponsored = bundlerGas.paymaster;
+  addLog?.('info', `Signed v0.6 batch verified (${requested.length} calls). Bundler gas: call ${bundlerGas.signed.callGasLimit}, verification ${bundlerGas.signed.verificationGasLimit}, pre-verification ${bundlerGas.signed.preVerificationGas}`
+    + `${sponsored.paymasterVerificationGasLimit ? `, paymaster verification ${sponsored.paymasterVerificationGasLimit}` : ''}`
+    + `${sponsored.paymasterPostOpGasLimit ? `, paymaster postOp ${sponsored.paymasterPostOpGasLimit}` : ''}.`);
+  return { op, opHash, signature: op.signature, sender, accountDeployed: deployed, ...init, estimated, finalEstimate, bundlerGas, chainId, calls: requested.map(call => ({ ...call, value: call.value.toString() })) };
 }
 
 export function submitSponsoredCall(args) {
@@ -233,6 +267,12 @@ async function sendSponsoredCall(args) {
     await new Promise(r => setTimeout(r, 2000));
     const r = await rpc(endpoint, 'eth_getUserOperationReceipt', [opHash]).catch(() => null);
     if (r) {
+      // The bundler's receipt is the only source for what the operation actually spent.
+      const event = readUserOperationEvent(r.receipt, ENTRY_POINT);
+      const actualGas = event?.actualGasUsed ?? (r.receipt?.gasUsed ? parseInt(r.receipt.gasUsed, 16) : 0);
+      const actualCost = event?.actualGasCostWei ?? '—';
+      const gasPrice = r.receipt?.effectiveGasPrice ? BigInt(r.receipt.effectiveGasPrice).toString() : '—';
+      addLog?.('info', `Bundler receipt ${opHash.slice(0, 10)}…: actual gas ${actualGas}, cost ${actualCost} wei, effective gas price ${gasPrice} wei`);
       if (!r.success) {
         const err = new Error(`UserOp reverted (tx ${r.receipt?.transactionHash})`);
         err.revertedOnChain = true;

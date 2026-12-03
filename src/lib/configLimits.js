@@ -42,6 +42,7 @@ export const CONFIG_LIMITS = {
   persistence_polls: { min: 1, max: 20, step: 1, recommended: 3 },
   persistence_window_ms: { min: 0, max: 60000, step: 100, recommended: 5000 },
   persistence_retention_bps: { min: 0, max: 10000, step: 10, recommended: 3000 },
+  bulk_batch_size: { min: 2, max: 10, step: 1, recommended: 3, range: '2 – 10 routes' },
 };
 
 export const PROFITABLE_DEFAULTS = {
@@ -182,6 +183,8 @@ export function sanitizeConfig(input = {}) {
     token_blacklist: Array.isArray(src.token_blacklist) ? src.token_blacklist : [],
     auto_execute: Boolean(src.auto_execute ?? PROFITABLE_DEFAULTS.auto_execute),
     dry_run_mode: Boolean(src.dry_run_mode ?? PROFITABLE_DEFAULTS.dry_run_mode),
+    bulk_execution: src.bulk_execution === true,
+    bulk_batch_size: clampInt(src.bulk_batch_size, CONFIG_LIMITS.bulk_batch_size.min, CONFIG_LIMITS.bulk_batch_size.max, CONFIG_LIMITS.bulk_batch_size.recommended),
     is_active: src.is_active !== false,
     rpc_urls: rpcUrls,
     ws_rpc_urls: wsRpcUrls,

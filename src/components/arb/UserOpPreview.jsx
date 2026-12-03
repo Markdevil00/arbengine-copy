@@ -48,7 +48,7 @@ export default function UserOpPreview({ config, signer }) {
         </Button>
       </div>
       <p className="text-xs text-muted-foreground">
-        Previews a signed Base settings operation, not a trade: the v0.6 account batch is decoded and checked, gas keeps substantial minimums after estimation, and the signature is verified against your system signer. EntryPoint {ENTRY_POINT.slice(0, 10)}… supplies the hash. Nothing is submitted.
+        Previews a signed Base settings operation, not a trade: the v0.6 account batch is decoded and checked, every gas field is the bundler's own estimate verbatim, and the signature is verified against your system signer. EntryPoint {ENTRY_POINT.slice(0, 10)}… supplies the hash. Nothing is submitted.
       </p>
       {state.error && <p role="alert" className="text-xs text-destructive">{state.error}</p>}
       {!op && !state.loading && !state.error && <p className="text-xs text-muted-foreground">Provision to inspect the live payload.</p>}
@@ -62,6 +62,8 @@ export default function UserOpPreview({ config, signer }) {
           <Row label="callGasLimit" value={String(BigInt(op.callGasLimit))} />
           <Row label="verificationGasLimit" value={String(BigInt(op.verificationGasLimit))} />
           <Row label="preVerificationGas" value={String(BigInt(op.preVerificationGas))} />
+          <Row label="paymaster verification gas — bundler reported" value={state.prepared.bundlerGas?.paymaster?.paymasterVerificationGasLimit ?? 'not reported by this bundler'} />
+          <Row label="paymaster postOp gas — bundler reported" value={state.prepared.bundlerGas?.paymaster?.paymasterPostOpGasLimit ?? 'not reported by this bundler'} />
           <Row label="maxFeePerGas" value={String(BigInt(op.maxFeePerGas))} />
           <Row label="maxPriorityFeePerGas" value={String(BigInt(op.maxPriorityFeePerGas))} />
           <Row label="paymasterAndData" value={`${op.paymasterAndData.slice(0, 42)}… (${(op.paymasterAndData.length - 2) / 2} bytes)`} />

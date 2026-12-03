@@ -23,6 +23,7 @@ import PrerequisitesChecklist from '@/components/arb/PrerequisitesChecklist';
 import RevenueProjector from '@/components/arb/RevenueProjector';
 import NearMissPanel from '@/components/arb/NearMissPanel';
 import SettlementPlanePanel from '@/components/arb/SettlementPlanePanel';
+import BulkExecutionPanel from '@/components/arb/BulkExecutionPanel';
 import MicroProfitAudit from '@/components/arb/MicroProfitAudit';
 import { auditMicroProfit } from '@/lib/microProfit';
 import OptimizerPanel from '@/components/arb/OptimizerPanel';
@@ -174,7 +175,16 @@ export default function Dashboard() {
             <OptimizerPanel state={engine.optimizerState} />
           </TabsContent>
 
-          <TabsContent value="opps">
+          <TabsContent value="opps" className="space-y-4">
+            <BulkExecutionPanel
+              config={config}
+              queue={engine.bulkQueue}
+              results={engine.bulkResults}
+              running={engine.bulkRunning}
+              executing={engine.executing}
+              onRun={engine.runBulk}
+              onSave={handleSave}
+            />
             <OpportunityTable opportunities={engine.opportunities} onDryRun={engine.dryRun} onExecute={engine.execute} executing={engine.executing} />
           </TabsContent>
 

@@ -77,7 +77,7 @@ export function priceResult(raw, ctx) {
   const gas = estimateGasForRoute(steps, provider.provider, { chain: ctx.chain });
   const nativePriceUnits = BigInt(ctx.nativePriceUnits ?? usdUnits(nativeUsd || 0));
   const gasMultiplier = dynamicGasMultiplier(config, { hops: steps.length, congestion, latencyMs: ctx.latencyMs });
-  const gasUnits = gasCostUsdUnits(gas, gasCtx, steps.length, nativePriceUnits, gasMultiplier);
+  const gasUnits = gas ? gasCostUsdUnits(gas, gasCtx, steps.length, nativePriceUnits, gasMultiplier) : 0n;
   return {
     provider: provider.provider,
     feeBps: provider.feeBps,

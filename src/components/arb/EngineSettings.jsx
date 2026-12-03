@@ -145,7 +145,18 @@ export default function EngineSettings({ config, onSave, onReset, isSaving }) {
         <div className="flex flex-wrap items-center gap-4 pt-1">
           <div className="flex items-center gap-2"><Switch checked={local.auto_execute} onCheckedChange={v => set('auto_execute', v)} /> <Label className="text-xs">Auto-execute best opportunity</Label></div>
           <div className="flex items-center gap-2"><Switch checked={local.dry_run_mode} onCheckedChange={v => set('dry_run_mode', v)} /> <Label className="text-xs">Dry-run mode (simulate, don't send)</Label></div>
+          <div className="flex items-center gap-2"><Switch checked={local.bulk_execution === true} onCheckedChange={v => set('bulk_execution', v)} /> <Label className="text-xs">Bulk execution (batch validated routes)</Label></div>
         </div>
+        {local.bulk_execution === true && (
+          <div className="space-y-1 pt-1">
+            <NumberSetting label="Routes per batch" value={local.bulk_batch_size ?? 3} onChange={v => set('bulk_batch_size', v)} limits="bulk_batch_size" />
+            <p className="text-[10px] text-muted-foreground leading-snug">
+              Validated routes on one chain are sent together as a single sponsored UserOperation, so the bundler
+              estimates and prices the whole batch at once. The batch is atomic: if one route reverts, none of the
+              routes in that batch execute.
+            </p>
+          </div>
+        )}
         <div className="pt-2 border-t space-y-1">
           <div className="flex items-center gap-2"><Switch checked={dynamic} onCheckedChange={v => set('dynamic_params', v)} /> <Label className="text-xs">Move dynamically below the trade ceilings</Label></div>
           <p className="text-[10px] text-muted-foreground leading-snug">
